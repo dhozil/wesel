@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Wesel — bill of exchange">
+  <title>Wesel</title>
+  <defs>
+    <linearGradient id="bg" x1="9" y1="3" x2="56" y2="62" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#123244"/>
+      <stop offset=".52" stop-color="#071923"/>
+      <stop offset="1" stop-color="#02090e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(19 13) rotate(48) scale(46)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d9b678" stop-opacity=".2"/>
+      <stop offset=".62" stop-color="#c9a15c" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#c9a15c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="11" y1="9" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f6e4b7"/>
+      <stop offset=".32" stop-color="#d5ae6c"/>
+      <stop offset=".62" stop-color="#9b7338"/>
+      <stop offset=".84" stop-color="#e4c68f"/>
+      <stop offset="1" stop-color="#7f5a28"/>
+    </linearGradient>
+    <radialGradient id="face" cx="0" cy="0" r="1" gradientTransform="translate(25 21) rotate(56) scale(39)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8e9c6"/>
+      <stop offset=".42" stop-color="#e3c184"/>
+      <stop offset=".76" stop-color="#c09a58"/>
+      <stop offset="1" stop-color="#8a6633"/>
+    </radialGradient>
+    <linearGradient id="w" x1="18" y1="22" x2="46" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#112a38"/>
+      <stop offset=".7" stop-color="#0a1b26"/>
+      <stop offset="1" stop-color="#041019"/>
+    </linearGradient>
+    <radialGradient id="gloss" cx="0" cy="0" r="1" gradientTransform="translate(23 18) rotate(62) scale(18 9)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-18%" y="-18%" width="136%" height="136%">
+      <feDropShadow dx="0" dy=".65" stdDeviation=".55" flood-color="#3a250c" flood-opacity=".55"/>
+    </filter>
+    <clipPath id="coin"><circle cx="32" cy="32" r="22.2"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="13" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="13" fill="url(#glow)"/>
+  <circle cx="32" cy="33.6" r="25.4" fill="#01060a" opacity=".5"/>
+  <circle cx="32" cy="32" r="22.2" fill="url(#face)"/>
+  <g clip-path="url(#coin)">
+    <ellipse cx="23" cy="18" rx="19" ry="10" fill="url(#gloss)" transform="rotate(-32 23 18)"/>
+    <circle cx="32" cy="32" r="19.1" fill="none" stroke="#3a2a12" stroke-opacity=".22" stroke-width=".45"/>
+    <circle cx="32" cy="32" r="17.9" fill="none" stroke="#3a2a12" stroke-opacity=".12" stroke-width=".35"/>
+    <circle cx="32" cy="32" r="21.3" fill="none" stroke="#3a2a12" stroke-opacity=".5" stroke-width="1.1"/>
+    <g stroke="#3a2a12" stroke-opacity=".28" stroke-width=".34">
+      <path d="M52.00 32.00L53.00 32.00"/>
+      <path d="M51.62 35.90L52.60 36.10"/>
+      <path d="M50.48 39.65L51.40 40.04"/>
+      <path d="M48.63 43.11L49.46 43.67"/>
+      <path d="M46.14 46.14L46.85 46.85"/>
+      <path d="M43.11 48.63L43.67 49.46"/>
+      <path d="M39.65 50.48L40.04 51.40"/>
+      <path d="M35.90 51.62L36.10 52.60"/>
+      <path d="M32.00 52.00L32.00 53.00"/>
+      <path d="M28.10 51.62L27.90 52.60"/>
+      <path d="M24.35 50.48L23.96 51.40"/>
+      <path d="M20.89 48.63L20.33 49.46"/>
+      <path d="M17.86 46.14L17.15 46.85"/>
+      <path d="M15.37 43.11L14.54 43.67"/>
+      <path d="M13.52 39.65L12.60 40.04"/>
+      <path d="M12.38 35.90L11.40 36.10"/>
+      <path d="M12.00 32.00L11.00 32.00"/>
+      <path d="M12.38 28.10L11.40 27.90"/>
+      <path d="M13.52 24.35L12.60 23.96"/>
+      <path d="M15.37 20.89L14.54 20.33"/>
+      <path d="M17.86 17.86L17.15 17.15"/>
+      <path d="M20.89 15.37L20.33 14.54"/>
+      <path d="M24.35 13.52L23.96 12.60"/>
+      <path d="M28.10 12.38L27.90 11.40"/>
+      <path d="M32.00 12.00L32.00 11.00"/>
+      <path d="M35.90 12.38L36.10 11.40"/>
+      <path d="M39.65 13.52L40.04 12.60"/>
+      <path d="M43.11 15.37L43.67 14.54"/>
+      <path d="M46.14 17.86L46.85 17.15"/>
+      <path d="M48.63 20.89L49.46 20.33"/>
+      <path d="M50.48 24.35L51.40 23.96"/>
+      <path d="M51.62 28.10L52.60 27.90"/>
+    </g>
+  </g>
+  <circle cx="32" cy="32" r="25.2" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+  <g stroke="#5e3f18" stroke-opacity=".28" stroke-width=".34">
+    <path d="M56.40 32.00L57.90 32.00"/>
+    <path d="M56.27 34.55L57.76 34.71"/>
+    <path d="M55.87 37.07L57.33 37.38"/>
+    <path d="M55.21 39.54L56.63 40.00"/>
+    <path d="M54.29 41.92L55.66 42.53"/>
+    <path d="M53.13 44.20L54.43 44.95"/>
+    <path d="M51.74 46.34L52.95 47.22"/>
+    <path d="M50.13 48.33L51.25 49.33"/>
+    <path d="M48.33 50.13L49.33 51.25"/>
+    <path d="M46.34 51.74L47.22 52.95"/>
+    <path d="M44.20 53.13L44.95 54.43"/>
+    <path d="M41.92 54.29L42.53 55.66"/>
+    <path d="M39.54 55.21L40.00 56.63"/>
+    <path d="M37.07 55.87L37.38 57.33"/>
+    <path d="M34.55 56.27L34.71 57.76"/>
+    <path d="M32.00 56.40L32.00 57.90"/>
+    <path d="M29.45 56.27L29.29 57.76"/>
+    <path d="M26.93 55.87L26.62 57.33"/>
+    <path d="M24.46 55.21L24.00 56.63"/>
+    <path d="M22.08 54.29L21.47 55.66"/>
+    <path d="M19.80 53.13L19.05 54.43"/>
+    <path d="M17.66 51.74L16.78 52.95"/>
+    <path d="M15.67 50.13L14.67 51.25"/>
+    <path d="M13.87 48.33L12.75 49.33"/>
+    <path d="M12.26 46.34L11.05 47.22"/>
+    <path d="M10.87 44.20L9.57 44.95"/>
+    <path d="M9.71 41.92L8.34 42.53"/>
+    <path d="M8.79 39.54L7.37 40.00"/>
+    <path d="M8.13 37.07L6.67 37.38"/>
+    <path d="M7.73 34.55L6.24 34.71"/>
+    <path d="M7.60 32.00L6.10 32.00"/>
+    <path d="M7.73 29.45L6.24 29.29"/>
+    <path d="M8.13 26.93L6.67 26.62"/>
+    <path d="M8.79 24.46L7.37 24.00"/>
+    <path d="M9.71 22.08L8.34 21.47"/>
+    <path d="M10.87 19.80L9.57 19.05"/>
+    <path d="M12.26 17.66L11.05 16.78"/>
+    <path d="M13.87 15.67L12.75 14.67"/>
+    <path d="M15.67 13.87L14.67 12.75"/>
+    <path d="M17.66 12.26L16.78 11.05"/>
+    <path d="M19.80 10.87L19.05 9.57"/>
+    <path d="M22.08 9.71L21.47 8.34"/>
+    <path d="M24.46 8.79L24.00 7.37"/>
+    <path d="M26.93 8.13L26.62 6.67"/>
+    <path d="M29.45 7.73L29.29 6.24"/>
+    <path d="M32.00 7.60L32.00 6.10"/>
+    <path d="M34.55 7.73L34.71 6.24"/>
+    <path d="M37.07 8.13L37.38 6.67"/>
+    <path d="M39.54 8.79L40.00 7.37"/>
+    <path d="M41.92 9.71L42.53 8.34"/>
+    <path d="M44.20 10.87L44.95 9.57"/>
+    <path d="M46.34 12.26L47.22 11.05"/>
+    <path d="M48.33 13.87L49.33 12.75"/>
+    <path d="M50.13 15.67L51.25 14.67"/>
+    <path d="M51.74 17.66L52.95 16.78"/>
+    <path d="M53.13 19.80L54.43 19.05"/>
+    <path d="M54.29 22.08L55.66 21.47"/>
+    <path d="M55.21 24.46L56.63 24.00"/>
+    <path d="M55.87 26.93L57.33 26.62"/>
+    <path d="M56.27 29.45L57.76 29.29"/>
+  </g>
+  <circle cx="32" cy="32" r="23.35" fill="none" stroke="#f8e9c5" stroke-opacity=".32" stroke-width=".45"/>
+  <circle cx="32" cy="32" r="26.45" fill="none" stroke="#01070c" stroke-opacity=".5" stroke-width=".55"/>
+  <g filter="url(#soft)" fill="none" stroke="url(#w)" stroke-linecap="butt" stroke-linejoin="miter"><path d="M19.7 22.8 L26.3 41.8 L32 27.6 L37.7 41.8 L44.3 22.8" stroke-width="4.3"/><path d="M16.9 22.8H22.9" stroke-width="1.7"/><path d="M41.1 22.8H47.1" stroke-width="1.7"/></g>
+</svg>
