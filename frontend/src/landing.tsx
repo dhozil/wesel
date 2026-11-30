@@ -47,6 +47,8 @@ export function Landing({ book, loading, error }: { book: Book | null; loading: 
   return (
     <>
       <section className="hero">
+        <div className="hero__watermark" aria-hidden="true">WESEL</div>
+        <div className="hero__glow" aria-hidden="true" />
         <div className="wrap hero__grid">
           <div className="hero__copy">
             <div className="hero__serial">
@@ -88,12 +90,26 @@ export function Landing({ book, loading, error }: { book: Book | null; loading: 
 
           <div className="hero__stage-wrap">
             <div className="stage">
+              <div className="stage__aura" aria-hidden="true" />
+              <div className="stage__orbit" aria-hidden="true" />
               <Guilloche size={720} seed={3} className="stage__rosette" />
-              <Guilloche size={540} seed={7} tone="ink" className="stage__rosette stage__rosette--inner" />
+              <Guilloche size={540} seed={7} tone="light" className="stage__rosette stage__rosette--inner" />
               <CoinWorld />
               <span className="stage__tag stage__tag--a"><i /> Obligor · DAO treasury</span>
               <span className="stage__tag stage__tag--b"><i /> Face value · USDC</span>
               <span className="stage__tag stage__tag--c"><i /> Grade A · {config ? config.base_discount_bps.A : '—'} bps</span>
+              <span className="stage__stamp">Wesel<br />verified<br />on chain</span>
+              <div className={`stage__live ${book ? 'is-live' : error ? 'is-offline' : 'is-idle'}`}>
+                <span>{book ? 'Book · live' : error ? 'Book · offline' : 'Reading the book'}</span>
+                <b>
+                  {book ? usdc(book.stats.advance_volume, { compact: true }) : '—'}
+                  <small>USDC advanced</small>
+                </b>
+              </div>
+            </div>
+            <div className="stage__caption">
+              <span>Fig. 01 — the instrument</span>
+              <span>Engraved in the browser, not a video</span>
             </div>
           </div>
         </div>

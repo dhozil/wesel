@@ -4,11 +4,9 @@ import { Reveal } from './ui'
 import { usdc } from './format'
 import { href } from './router'
 
-const FALLBACK = { A: 750_000_000_000, B: 250_000_000_000, C: 75_000_000_000, D: 0 }
-
 export function How({ config }: { config: Config | null }) {
-  const limits = config?.grade_limits ?? FALLBACK
-  const base = config?.base_discount_bps ?? { A: 45, B: 90, C: 175, D: 0 }
+  const limits = config?.grade_limits
+  const base = config?.base_discount_bps
 
   return (
     <>
@@ -94,6 +92,52 @@ export function How({ config }: { config: Config | null }) {
               <span>Receipts · EIP-712, signed by the attestor</span>
             </div>
           </Reveal>
+
+          <Reveal className="flow-mobile" delay={120}>
+            <div className="flow-mobile__head">
+              <span>FIG. 1 · TWO LEDGERS</span>
+              <span>ONE SIGNED RECEIPT</span>
+            </div>
+            {[
+              {
+                no: '01',
+                who: 'Vendor',
+                title: 'Delivers the bill',
+                body: 'Invoice, purchase order and delivery proof are hashed into one evidence set.',
+              },
+              {
+                no: '02',
+                who: 'GenLayer',
+                title: 'Grades the buyer',
+                body: 'Validators read the treasury and governance pages; the contract signs the receipt.',
+              },
+              {
+                no: '03',
+                who: 'Pool · Base',
+                title: 'Advances the USDC',
+                body: 'The pool pays the vendor at a discount and holds the receivable at book value.',
+              },
+              {
+                no: '04',
+                who: 'Buyer',
+                title: 'Repays the face',
+                body: 'Face value returns at maturity. A default becomes a bounded loss receipt, not a guess.',
+              },
+            ].map((node) => (
+              <div className="flow-mobile__node" key={node.no}>
+                <span className="flow-mobile__no">{node.no}</span>
+                <div>
+                  <span className="flow-mobile__who">{node.who}</span>
+                  <b>{node.title}</b>
+                  <p>{node.body}</p>
+                </div>
+              </div>
+            ))}
+            <div className="flow-mobile__legend">
+              <span><i /> Money · USDC</span>
+              <span className="e"><i /> Evidence · public web</span>
+            </div>
+          </Reveal>
         </div>
       </section>
 
@@ -111,8 +155,8 @@ export function How({ config }: { config: Config | null }) {
               {(['A', 'B', 'C', 'D'] as const).map((g) => (
                 <div className="grade" key={g}>
                   <b>{g}</b>
-                  <span>{usdc(limits[g], { compact: true })} limit</span>
-                  <em>{g === 'D' ? 'decline' : base[g] + ' bps base'}</em>
+                  <span>{limits ? usdc(limits[g], { compact: true }) : '—'} limit</span>
+                  <em>{g === 'D' ? 'decline' : base ? base[g] + ' bps base' : '— bps base'}</em>
                 </div>
               ))}
             </div>
@@ -165,7 +209,7 @@ export function How({ config }: { config: Config | null }) {
         </div>
       </section>
 
-      <section className="section" style={{ background: 'rgba(243,234,215,.5)', borderTop: '1px solid var(--rule)', borderBottom: '1px solid var(--rule)' }}>
+      <section className="section section--glass" style={{ borderTop: '1px solid var(--rule)', borderBottom: '1px solid var(--rule)' }}>
         <div className="wrap">
           <Reveal className="sec-head">
             <div className="sec-head__aside">
@@ -236,10 +280,10 @@ export function How({ config }: { config: Config | null }) {
           </Reveal>
 
           <Reveal delay={120}>
-            <div style={{ border: '1px solid var(--rule-strong)', padding: 26, background: 'rgba(243,234,215,.45)' }}>
+            <div className="specimen">
               <div className="spread">
                 <span className="eyebrow eyebrow--plain">Loss receipt · specimen</span>
-                <Guilloche size={92} seed={5} tone="ink" />
+                <Guilloche size={92} seed={5} tone="light" />
               </div>
               <div className="kv" style={{ gridTemplateColumns: '110px 1fr', marginTop: 18 }}>
                 <dt>schema</dt><dd className="mono">wesel.v1</dd>

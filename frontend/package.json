@@ -10,8 +10,8 @@
     "test:live:adversarial": "node scripts/live-adversarial.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.0",
     "@fontsource/bodoni-moda": "^5.3.0",
-    "@fontsource/instrument-sans": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "genlayer-js": "2.2.0",
     "react": "^19.1.1",

@@ -341,6 +341,9 @@ export function CoinWorld({ className = '' }: { className?: string }) {
       renderer.setSize(w, h, false)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      // The orbiting slips read as clutter once the case is phone-width.
+      const compact = w < 520
+      bills.forEach((bill) => { bill.visible = !compact })
     }
     resize()
     const ro = new ResizeObserver(resize)

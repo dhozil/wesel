@@ -3,6 +3,7 @@ import { IS_CONFIGURED, NETWORK_NAME, connectWallet, loadBook, silentAccount, sh
 import type { Book } from './types'
 import { useRoute, href } from './router'
 import { Seal } from './art'
+import { Atmosphere } from './atmosphere'
 
 import { Landing } from './landing'
 import { How } from './how'
@@ -22,9 +23,9 @@ function Masthead({ account, onConnect }: { account: string; onConnect: () => vo
           </span>
         </a>
         <nav className="nav" aria-label="Primary">
-          <a href={href('/')} aria-current={current === 'home' ? 'page' : undefined}>Ledger</a>
-          <a href={href('/how')} aria-current={current === 'how' ? 'page' : undefined}>Mechanism</a>
-          <a href={href('/desk')} aria-current={current === 'desk' ? 'page' : undefined}>Desk</a>
+          <a href={href('/')} aria-current={current === 'home' ? 'page' : undefined}><span>01</span>Ledger</a>
+          <a href={href('/how')} aria-current={current === 'how' ? 'page' : undefined}><span>02</span>Mechanism</a>
+          <a href={href('/desk')} aria-current={current === 'desk' ? 'page' : undefined}><span>03</span>Desk</a>
         </nav>
         <div className="masthead__right">
           <span className="net">
@@ -139,6 +140,7 @@ export default function App() {
 
   return (
     <>
+      <Atmosphere />
       <Masthead account={account} onConnect={() => void onConnect()} />
       <main>
         {route.startsWith('/how') ? (
