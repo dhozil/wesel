@@ -10,8 +10,9 @@ document walks both directions, then the unhappy path.
 
 ## Funding: decision to money
 
-1. `underwrite` leaves the invoice in `APPROVED` with `advance_amount`, `due_at` is not set
-   yet (it is set when funding happens, because the tenor starts when the supplier is paid).
+1. `underwrite` leaves the invoice in `APPROVED` with an `advance_amount`; `due_at` is not
+   set yet, because the tenor starts when the supplier is paid, not when the credit is
+   granted.
 2. Anyone calls `settlement_receipt(invoice_id)`. It returns a deterministic JSON document:
 
    ```json
