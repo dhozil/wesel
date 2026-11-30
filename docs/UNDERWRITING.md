@@ -156,25 +156,31 @@ Grades move deterministically with behaviour, never with negotiation:
 ## Attempts and resubmissions
 
 Underwriting is expensive: every validator fetches three URLs and calls a model. An invoice
-gets 3 attempts and 2 resubmissions. `resubmit_invoice` lets a supplier attach a better
-delivery URL and a note; it does not reset the attempt counter, and it keeps the invoice in
-`DECLINED` until the next `underwrite`. This is enough for a corrected link or a new purchase
-order and not enough to grind for a better letter.
+gets 3 attempts and 2 resubmissions, and only its supplier (or the owner) can start a round,
+so a passer-by cannot burn an attempt at a bad moment. `resubmit_invoice` lets a supplier
+attach a better delivery URL and a note; it does not reset the attempt counter, and it keeps
+the invoice in `DECLINED` until the next `underwrite`. This is enough for a corrected link or
+a new purchase order and not enough to grind for a better letter.
 
 ## Validator equivalence
 
 ```python
 if lead["grade"] != mine["grade"]: return False
 if bool(lead["wallet_listed"]) != bool(mine["wallet_listed"]): return False
+if lead["evidence_hash"] != mine["evidence_hash"]: return False
 return True
 ```
 
 What this buys:
 
 - **No prose fragility.** Two models writing different rationales still agree on "B".
+- **Evidence binding.** The SHA-256 digest covers the treasury, governance,
+  purchase-order and delivery URLs actually used in the round. A leader that graded one URL
+  set cannot have its result applied to another, and the invoice stores both the digest and
+  the URL set for audit.
 - **Bounded disagreement surface.** Four grades × two booleans is eight possible leader
-  answers, so an honest validator's false-negative rate is driven by genuine ambiguity in
-  the evidence, not by phrasing.
+  answers (the hash is deterministic), so an honest validator's false-negative rate is driven
+  by genuine ambiguity in the evidence, not by phrasing.
 - **Failure symmetry.** `[EXPECTED]` and `[EXTERNAL]` must match exactly between leader and
   validator; `[TRANSIENT]` agrees if both saw a transient failure; `[LLM_ERROR]` never
   agrees, so an unparseable model response forces a retry rather than a lucky write.

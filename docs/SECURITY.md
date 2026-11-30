@@ -10,8 +10,8 @@ what has been considered, not as a guarantee.
 | GenLayer validators | honest majority, deterministic execution | - | consensus failure, no write |
 | Public evidence | nothing | everything | grade may be wrong; caps bound it |
 | Attestor key | signing receipts | choosing amounts, replaying | liveness; safety held by pool checks |
-| Relayer | submitting mirrors | amounts | advance recomputed, capacity rechecked |
-| Base RPC | returning receipts | everything else | repayment stalled until RPC recovers |
+| Relayer | submitting mirrors | amounts, funding | advance recomputed; funding tx re-read from Base |
+| Base RPC | returning receipts | everything else | funding/repayment stalled until RPC recovers |
 | Owner | pausing, config | moving funds | can stop business, cannot steal |
 | USDC | standard ERC-20 | - | standard token risk |
 
@@ -41,12 +41,15 @@ private ranges, `169.254.x`, `.internal`, `.local`, and bare IPs. A malicious su
 point the validator network at its own metadata service. This is a URL-shape check, not a DNS
 rebinding defense; DNS-level egress filtering belongs in the runner, not the contract.
 
-### 4. Relayer inflates a position
+### 4. Relayer inflates or fakes a position
 
-`record_funding` ignores any amount the relayer supplies. It recomputes
-`face * (10_000 - discount) / 10_000` from stored state and re-checks remaining capacity. The
-only fields it takes from the caller are the invoice id and an informational transaction
-hash, clipped to 90 characters.
+`record_funding` takes only an invoice id and a transaction hash. It recomputes
+`face * (10_000 - discount) / 10_000` from stored state, re-checks remaining capacity, then
+re-reads the Base receipt and requires a successful USDC `Transfer` from the pool to the
+invoice's supplier of at least that advance. The hash is no longer informational: a relayer
+that submits a transfer to itself, a failed transaction, or a short payment is rejected
+before any state changes. A second funding of the same invoice is rejected by the
+`APPROVED → FUNDED` transition.
 
 ### 5. Forged or replayed settlement
 
@@ -101,10 +104,11 @@ invoice paid. That is the strongest argument for a timelock on `set_pool` and `s
 
 ### 10. Denial of service on underwriting
 
-Every round fetches three URLs and calls a model. Attempts are capped at 3 and resubmissions
-at 2, so a supplier cannot loop the validators. `max_supplier_open` bounds exposure. Evidence
-size is capped per source and in total. A permanently dead URL burns one attempt, which is a
-deliberate trade against griefing.
+Every round fetches three URLs and calls a model. Only the invoice's supplier (or the owner)
+can start a round, so a passer-by cannot burn an attempt at a bad moment. Attempts are capped
+at 3 and resubmissions at 2, so even the supplier cannot loop the validators.
+`max_supplier_open` bounds exposure. Evidence size is capped per source and in total. A
+permanently dead URL burns one attempt, which is a deliberate trade against griefing.
 
 ## Invariants the tests assert
 
@@ -119,15 +123,17 @@ deliberate trade against griefing.
 | Pause blocks funding but not withdrawal | `WeselPool.t.sol` |
 | Grade D, two defaults, no capacity decline before any fetch | `test_wesel.py` |
 | Wallet not listed caps at C, one default caps at C, >50% utilisation caps at B | `test_wesel.py` |
-| Validator rejects a leader with a different grade or wallet flag | `test_wesel.py` |
+| Validator rejects a leader with a different grade, wallet flag or evidence set | `test_wesel.py` |
+| Funding requires the pool→supplier advance; short or failed transfers rejected | `test_wesel.py` |
 | Repayment below face, wrong recipient, failed tx rejected | `test_wesel.py` |
+| A receivable is written off after the 180-day workout window | `test_wesel.py` |
 | Manual repayment is owner-only and stamped | `test_wesel.py` |
 | Default is gated by grace, then cooldown | `test_wesel.py` |
 
 Run them:
 
 ```bash
-cd wesel && python -m pytest tests -x -q     # 27
+cd wesel && python -m pytest tests -x -q     # 34
 forge test                                   # 21
 ```
 
@@ -145,7 +151,7 @@ forge test                                   # 21
 
 ## Production checklist
 
-1. Two independent Base RPCs, agreement required for `record_repayment`.
+1. Two independent Base RPCs, agreement required for `record_funding` and `record_repayment`.
 2. Replace the attestor with an IC-to-EVM emit on finality; keep the attestor as a rate-limited
    fallback.
 3. Timelock the owner; multisig the attestor and relayer.

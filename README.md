@@ -64,9 +64,10 @@ space. That is not something a Solidity oracle can read. It is exactly what an I
 Contract is for.
 
 - **Non-deterministic read, deterministic money.** Validators each fetch the pages and ask
-  a model for a grade and one boolean (`wallet_listed`). They must agree on those two values
-  exactly (`strict_eq`). Everything after that — caps, discount, limit checks, duplicate
-  detection — is plain Python arithmetic that every node executes identically.
+  a model for a grade and one boolean (`wallet_listed`), and bind the result to the exact
+  evidence URL set through a SHA-256 digest. They must agree on all three values exactly
+  (`strict_eq`). Everything after that — caps, discount, limit checks, duplicate detection —
+  is plain Python arithmetic that every node executes identically.
 - **The model cannot move funds.** A grade only sets a price and a ceiling. A grade D
   declines. A wallet that is not listed on the treasury page is capped at C. Two prior
   defaults decline outright, no matter what the model says.
@@ -74,6 +75,36 @@ Contract is for.
   public pages before writing the loss. A buyer that quietly paid gets `kept_open`; a buyer
   that defaulted twice gets suspended. The pool's write-off is bounded by the advance.
 
+## Trust boundaries
+
+Wesel does not ask you to trust a backend. It does ask you to trust a small, explicit set of
+things, and the contracts enforce the rest:
+
+- **Underwriting is evidence-bound.** Every validator fetches the treasury, governance and
+  delivery pages itself. They compare the grade, the wallet-listing boolean, and a SHA-256
+  digest of the exact URL set that entered the round. The leader's rationale and flags are
+  stored for the desk, never used for pricing. A changed URL set cannot be replayed as the
+  old approval.
+- **Funding is receipt-verified.** The relayer submits the Base transaction hash; the
+  contract re-reads that receipt and requires a successful USDC `Transfer` from the pool to
+  the supplier of at least the stored advance. A relayer cannot invent a position, and the
+  pool independently refuses to fund the same invoice twice.
+- **Repayment requires a real transfer.** The contract sums USDC transfers into the pool and
+  requires a successful receipt for every caller, including the owner. The owner-only
+  `record_repayment_manual` path is stamped `MANUAL` and exists for RPC outages, not for
+  routine settlement.
+- **Defaults terminate.** Grace period, review cooldown, and a hard 180-day workout window
+  mean a receivable cannot stay open forever. A write-off is bounded by the pool's book
+  value, not the face value.
+- **The UI distinguishes accepted from final.** A write is reported as successful only when
+  the transaction is `FINALIZED` and the leader execution result is `SUCCESS`. Pending or
+  accepted work remains visibly pending.
+
+Deliberate trust assumptions: the owner can pause, set limits, rotate the relayer and
+attestor, and point the book at a different pool/RPC; the attestor signs EIP-712 funding and
+loss receipts; repayment proofs use one Base RPC. These are listed with their consequences in
+[`docs/SECURITY.md`](docs/SECURITY.md). The pool charges no protocol fee, so there is no fee
+withdrawal path to secure.
 ## Repository layout
 
 ```
@@ -83,7 +114,7 @@ wesel/
     evm/WeselPool.sol      USDC pool: fund, repay, writeOff, LP shares (ERC-4626-style)
     evm/MockUSDC.sol       6-decimal test dollar
   tests/
-    test_wesel.py          27 direct-mode tests (consensus, guards, settlement, defaults)
+    test_wesel.py          34 direct-mode tests (consensus, guards, settlement, defaults)
     evm/WeselPool.t.sol    21 Foundry tests (shares, receipts, replay, caps, write-off)
   script/Deploy.s.sol      Base Sepolia + local deploy script
   scripts/attest.mjs       reads settlement_receipt, signs EIP-712, optionally submits
@@ -173,8 +204,8 @@ once on a transient RPC error.
 
 | Item | Value |
 | --- | --- |
-| Contract | [`0x0a911F5D9D25909eB3DB1320e4871D8079c2a9BB`](https://explorer-studio.genlayer.com/address/0x0a911F5D9D25909eB3DB1320e4871D8079c2a9BB) |
-| Deploy tx | `0x6f59bf6f724fbfd4222e18d5e8ae7f7a9e8b2884001c3c05726dfd16da5cf216` (ACCEPTED) |
+| Contract | [`0x249eB0Eb4231321b614a35ED797a44dd4eF72001`](https://explorer-studio.genlayer.com/address/0x249eB0Eb4231321b614a35ED797a44dd4eF72001) |
+| Deploy tx | `0xea748a6ae0488f32f154ce6dd2482f8df7a742d9db24c83c8dc53c0bf75d0e7e` (FINALIZED) |
 | Owner / deployer | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
 | Relayer | same account |
 | Pool | [`0xaac665b2410ce6ed760c5c1b7a236e590a5021dc`](https://sepolia.basescan.org/address/0xaac665b2410ce6ed760c5c1b7a236e590a5021dc) |
@@ -184,8 +215,8 @@ once on a transient RPC error.
 | Base RPC | `https://sepolia.base.org` |
 
 The credit book is live and empty, so the desk shows real zero counters and empty states rather
-than fake paper. `set_pool` has been called on the book, and the liquidity tab reads the vault
-directly: share price 1.0000, `totalAssets` 0. The vault holds no USDC yet, because the deployer
+than fake paper. The constructor wired the vault directly, and the liquidity tab reads the vault
+itself: share price 1.0000, `totalAssets` 0. The vault holds no USDC yet, because the deployer
 has testnet ETH but no test USDC; deposits and advances wait on that liquidity.
 
 To go end-to-end: send Base Sepolia USDC to `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`
@@ -273,7 +304,6 @@ guilloche rosettes, engraved hairline rules. Motion is CSS-only except for the T
 
 ## Status
 
-Contracts and tests are complete and green (27 Python, 21 Foundry). The Intelligent Contract
-is deployed on Studionet; the frontend builds cleanly and reads that deployment directly. The
-Base pool is not deployed because the deployer has no Base Sepolia ETH. Nothing here is
-audited. Do not point real money at it.
+Contracts and tests are complete and green (34 Python, 21 Foundry). The Intelligent Contract
+and the Base pool are deployed on testnets; the frontend builds cleanly and reads them
+directly. Nothing here is audited. Do not point real money at it.

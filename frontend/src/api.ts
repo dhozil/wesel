@@ -227,7 +227,9 @@ export async function send(
     status,
     execution,
     error: error.length > 0 ? error.slice(0, 400) : undefined,
-    ok: status === 'FINALIZED' && execution !== 'ERROR',
+    // An accepted transaction is not a successful one: require finality and a
+    // successful execution before the UI reports that a write landed.
+    ok: status === 'FINALIZED' && execution === 'SUCCESS',
   }
 }
 

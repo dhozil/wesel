@@ -57,15 +57,16 @@ document walks both directions, then the unhappy path.
    Only then does it write `usedReceipt`, the `Position`, `totalBook`, `totalFace`, and
    `buyerExposure`, and transfer the advance to the supplier.
 5. The relayer calls `record_funding(invoice_id, tx_hash)` on GenLayer. This does **not**
-   trust the relayer's number: it recomputes the advance from the stored grade and tenor,
-   re-checks the buyer's remaining capacity, and only then sets `FUNDED`, `funded_at`,
-   `due_at`, and increments the buyer's and supplier's counters. A relayer cannot inflate a
-   position.
+   trust the relayer: it recomputes the advance from the stored grade and tenor, re-checks the
+   buyer's remaining capacity, re-reads the Base receipt, and requires a successful USDC
+   `Transfer` from the pool to the invoice's supplier of at least that advance. Only then does
+   it set `FUNDED`, `funded_at`, `due_at`, and increment the buyer's and supplier's counters.
+   A relayer cannot inflate or fake a position.
 
 The mirrors can drift in one safe direction only: a pool that funded but a GenLayer contract
 that has not recorded it leaves the invoice `APPROVED` and the buyer's capacity untouched,
 which under-states exposure. The opposite drift cannot happen through `record_funding`,
-because capacity is checked again.
+because capacity is checked again and the transfer is verified from Base.
 
 ## Repayment: money to decision
 
@@ -145,7 +146,9 @@ adjudicate_default  --DEFAULT-----> DEFAULTED, grade D, write_off_amount = book
 Guards on `adjudicate_default`: the invoice must be open, the grace period
 (`grace_days`, default 7) must have elapsed, and the review must not be in cooldown
 (`late_check_cooldown`, default 7 days). The cooldown bounds how often a validator set can be
-asked to re-read the same pages.
+asked to re-read the same pages. After `MAX_LATE_DAYS` (180) days late, the contract writes
+the receivable off deterministically, without another model round or cooldown check, so a
+`RECOVERABLE` ruling cannot keep a dead position open forever.
 
 The ruling is a second consensus round, not a continuation of the first. A model reads the
 same treasury and governance sources plus how many days late the invoice is, and returns

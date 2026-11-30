@@ -46,6 +46,8 @@ export interface Invoice {
   discount_amount: number
   risk_flags: string
   rationale: string
+  evidence_hash: string
+  evidence_urls: string
   wallet_listed: boolean
   confidence: number
   attempts: number
@@ -95,6 +97,7 @@ export interface Config {
   min_tenor_days: number
   max_discount_bps: number
   grace_days: number
+  max_late_days: number
   max_supplier_open: number
   grade_limits: Record<Grade, number>
   base_discount_bps: Record<Grade, number>

@@ -31,7 +31,7 @@ Each arrow is a deliberate crossing:
 | --- | --- | --- | --- |
 | Supplier | an EOA | register itself implicitly, create and resubmit invoices | fund its own invoice, change a grade |
 | Buyer | the treasury wallet listed on its credit file | confirm its own listing, repay | confirm someone else's listing, set its own grade or limit |
-| Relayer | the address set by the owner | call `record_funding` | inflate an advance (recomputed), repay on the buyer's behalf |
+| Relayer | the address set by the owner | call `record_funding` | inflate an advance (recomputed), fake the pool transfer (receipt re-read), repay on the buyer's behalf |
 | Attestor | the EIP-712 signer registered in the pool | sign Funding and Loss receipts | sign a loss above book value, replay a nonce |
 | LP | USDC | deposit, withdraw idle liquidity, transfer shares | withdraw money that is out on advance |
 | Owner | the contract deployer | set config, relayer, pool, pause | move funds, forge receipts |
@@ -83,9 +83,11 @@ nodes; anything below it must not.
 | — | Duplicate fingerprint, self-invoice, limits |
 | — | All state writes and counters |
 
-The validator only compares `grade` and `wallet_listed`. Prose is taken from the leader and
-clipped, because two honest models will never produce identical sentences; the two fields
-that decide whether money moves are discrete and small enough to compare exactly.
+The validator compares `grade`, `wallet_listed` and the SHA-256 digest of the evidence URL
+set. Prose is taken from the leader and clipped, because two honest models will never produce
+identical sentences; the values that decide whether money moves are discrete and small enough
+to compare exactly. The digest binds the verdict to the URLs that entered the round, so a
+later URL edit cannot be presented as the evidence behind an earlier approval.
 
 Error handling follows the same discipline. A leader that fails with `[EXPECTED]` or
 `[EXTERNAL]` must fail identically on the validator to pass; `[TRANSIENT]` (a 500, a timeout)

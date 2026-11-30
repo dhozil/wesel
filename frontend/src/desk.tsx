@@ -211,6 +211,10 @@ function InvoiceSheet({
         <dd>{invoice.risk_flags || 'none'}</dd>
         <dt>rationale</dt>
         <dd>{invoice.rationale || '—'}</dd>
+        <dt>evidence set</dt>
+        <dd className="mono" style={{ wordBreak: 'break-all' }} title={invoice.evidence_urls || undefined}>
+          {invoice.evidence_hash ? invoice.evidence_hash.slice(0, 12) + '…' + invoice.evidence_hash.slice(-8) : '—'}
+        </dd>
         <dt>declined because</dt>
         <dd>{invoice.declined_reason || '—'}</dd>
         <dt>funding tx</dt>

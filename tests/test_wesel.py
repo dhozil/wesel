@@ -138,13 +138,24 @@ def underwrite(contract, direct_vm, supplier_addr, grade: str = "A", invoice_id:
 
 
 def fund(contract, direct_vm, relayer_addr, invoice_id: str = "inv-001"):
+    invoice = contract.get_invoice(invoice_id)
+    advance = int(invoice["advance_amount"])
+    direct_vm.clear_mocks()
+    direct_vm.mock_web(
+        r"sepolia\.base\.org",
+        {
+            "status": 200,
+            "body": transfer_body(POOL, invoice["supplier"], advance),
+            "method": "POST",
+        },
+    )
     direct_vm.sender = relayer_addr
     contract.record_funding(invoice_id, "0x" + "ab" * 32)
 
 
-def receipt_body(to_pool: str, amount: int, usdc: str = USDC, success: bool = True) -> str:
-    topic_to = "0x" + "0" * 24 + to_pool[2:].lower()
-    topic_from = "0x" + "0" * 24 + "beef" * 10
+def transfer_body(from_addr: str, to_addr: str, amount: int, success: bool = True, usdc: str = USDC) -> str:
+    topic_to = "0x" + "0" * 24 + to_addr[2:].lower()
+    topic_from = "0x" + "0" * 24 + from_addr[2:].lower()
     data = "0x" + amount.to_bytes(32, "big").hex()
     return json.dumps(
         {
@@ -166,6 +177,10 @@ def receipt_body(to_pool: str, amount: int, usdc: str = USDC, success: bool = Tr
             },
         }
     )
+
+
+def receipt_body(to_pool: str, amount: int, usdc: str = USDC, success: bool = True) -> str:
+    return transfer_body("0x" + "beef" * 10, to_pool, amount, success, usdc)
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +359,24 @@ def test_resubmit_is_supplier_only(contract, direct_vm, direct_owner, direct_bob
     with direct_vm.expect_revert("supplier only"):
         contract.resubmit_invoice("inv-001", "", "Let me in.")
 
+def test_underwrite_is_supplier_only(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    active_buyer(contract, direct_vm, direct_owner, direct_bob)
+    open_invoice(contract, direct_alice, direct_vm)
+    direct_vm.sender = direct_bob
+    with direct_vm.expect_revert("supplier only"):
+        contract.underwrite("inv-001")
+
+
+def test_underwrite_records_the_evidence_set(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    active_buyer(contract, direct_vm, direct_owner, direct_bob)
+    open_invoice(contract, direct_alice, direct_vm)
+    underwrite(contract, direct_vm, direct_alice, "A")
+    inv = contract.get_invoice("inv-001")
+    assert inv["evidence_hash"].startswith("0x")
+    assert len(inv["evidence_hash"]) == 66
+    assert "treasury=" + TREASURY_URL in inv["evidence_urls"]
+    assert "agency.example" in inv["evidence_urls"]
+
 
 # ---------------------------------------------------------------------------
 # Funding and repayment
@@ -372,6 +405,39 @@ def test_funding_requires_relayer(contract, direct_vm, direct_owner, direct_bob,
     with direct_vm.expect_revert("relayer only"):
         contract.record_funding("inv-001", "0x" + "cd" * 32)
 
+def test_funding_verifies_the_pool_transfer(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    funded_invoice(contract, direct_vm, direct_owner, direct_bob, direct_alice)
+    inv = contract.get_invoice("inv-001")
+    assert inv["status"] == "FUNDED"
+    assert inv["funding_tx"] == "0x" + "ab" * 32
+    assert contract.get_buyer("acme")["outstanding"] == 12_000_000_000
+
+
+def test_funding_rejects_a_short_transfer(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    active_buyer(contract, direct_vm, direct_owner, direct_bob)
+    open_invoice(contract, direct_alice, direct_vm)
+    underwrite(contract, direct_vm, direct_alice, "A")
+    inv = contract.get_invoice("inv-001")
+    direct_vm.clear_mocks()
+    body = transfer_body(POOL, inv["supplier"], int(inv["advance_amount"]) - 1)
+    direct_vm.mock_web(r"sepolia\.base\.org", {"status": 200, "body": body, "method": "POST"})
+    direct_vm.sender = direct_owner
+    with direct_vm.expect_revert("below the advance"):
+        contract.record_funding("inv-001", "0x" + "ac" * 32)
+
+
+def test_funding_rejects_a_failed_transfer(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    active_buyer(contract, direct_vm, direct_owner, direct_bob)
+    open_invoice(contract, direct_alice, direct_vm)
+    underwrite(contract, direct_vm, direct_alice, "A")
+    inv = contract.get_invoice("inv-001")
+    direct_vm.clear_mocks()
+    body = transfer_body(POOL, inv["supplier"], int(inv["advance_amount"]), success=False)
+    direct_vm.mock_web(r"sepolia\.base\.org", {"status": 200, "body": body, "method": "POST"})
+    direct_vm.sender = direct_owner
+    with direct_vm.expect_revert("funding transaction failed"):
+        contract.record_funding("inv-001", "0x" + "ad" * 32)
+
 
 def test_repayment_verifies_the_onchain_transfer(contract, direct_vm, direct_owner, direct_bob, direct_alice):
     active_buyer(contract, direct_vm, direct_owner, direct_bob)
@@ -394,6 +460,18 @@ def test_repayment_verifies_the_onchain_transfer(contract, direct_vm, direct_own
     buyer = contract.get_buyer("acme")
     assert buyer["outstanding"] == 0
     assert buyer["repaid"] == 1
+
+
+def test_repayment_rejects_a_failed_transaction_even_for_the_owner(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    funded_invoice(contract, direct_vm, direct_owner, direct_bob, direct_alice)
+    direct_vm.clear_mocks()
+    direct_vm.mock_web(
+        r"sepolia\.base\.org",
+        {"status": 200, "body": transfer_body("0x" + "beef" * 10, POOL, 12_000_000_000, success=False), "method": "POST"},
+    )
+    direct_vm.sender = direct_owner
+    with direct_vm.expect_revert("repayment transaction failed"):
+        contract.record_repayment("inv-001", "0x" + "f0" * 32)
 
 
 def test_repayment_rejects_short_payments(contract, direct_vm, direct_owner, direct_bob, direct_alice):
@@ -507,6 +585,18 @@ def test_default_review_cooldown(contract, direct_vm, direct_owner, direct_bob, 
     contract.adjudicate_default("inv-001")
     with direct_vm.expect_revert("cooldown"):
         contract.adjudicate_default("inv-001")
+
+def test_default_is_bounded_after_the_workout_window(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    funded_invoice(contract, direct_vm, direct_owner, direct_bob, direct_alice)
+    direct_vm.warp(iso(T0 + timedelta(days=90 + 7 + 180)))
+    contract.adjudicate_default("inv-001")
+
+    inv = contract.get_invoice("inv-001")
+    assert inv["status"] == "DEFAULTED"
+    assert inv["default_outcome"] == "DEFAULT"
+    assert "workout window" in inv["default_reason"]
+    assert contract.get_buyer("acme")["defaults"] == 1
+    assert contract.get_buyer("acme")["outstanding"] == 0
 
 
 # ---------------------------------------------------------------------------

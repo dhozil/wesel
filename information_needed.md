@@ -58,8 +58,10 @@ only you can supply, in the order they block progress.
 ## Small gaps worth closing before a demo
 
 1. **`record_funding` is not automatic.** The relayer must call GenLayer after `pool.fund`.
-   A production version should let the IC observe the pool, or have the attestor submit both
-   in one flow. `scripts/attest.mjs --send` does the Base half only.
+   The IC now re-reads the funding receipt and rejects a transfer that did not pay the
+   supplier the advance, but it still needs the relayer to submit the hash. A production
+   version should let the IC observe the pool, or have the attestor submit both in one flow.
+   `scripts/attest.mjs --send` does the Base half only.
 2. **The frontend does not yet read `get_supplier`.** It shows the supplier address, not the
    supplier's history. One view call would add it.
 3. **No event indexing.** `get_invoices` paginates 50 at a time; a real desk wants an indexer
