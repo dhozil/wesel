@@ -280,6 +280,7 @@ img, svg { display: block; }
 .coin-world { position: absolute; inset: 0; z-index: 2; overflow: hidden; }
 .coin-world canvas { display: block; width: 100% !important; height: 100% !important; }
 .stage__tag {
+  pointer-events: none;
   position: absolute;
   z-index: 3;
   font-family: var(--font-mono);

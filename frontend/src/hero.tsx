@@ -348,11 +348,26 @@ export function CoinWorld({ className = '' }: { className?: string }) {
 
     const onPointer = (event: PointerEvent) => {
       const rect = el.getBoundingClientRect()
-      pointer.x = ((event.clientX - rect.left) / rect.width - 0.5) * 2
-      pointer.y = ((event.clientY - rect.top) / rect.height - 0.5) * 2
+      const dx = (event.clientX - rect.left) / rect.width - 0.5
+      const dy = (event.clientY - rect.top) / rect.height - 0.5
+      // Only the coin's own circular reach steers it; corners stay at rest.
+      const reach = 0.54
+      if (dx * dx + dy * dy > reach * reach) {
+        pointer.x = 0
+        pointer.y = 0
+        return
+      }
+      pointer.x = dx * 2
+      pointer.y = dy * 2
     }
-    if (!reduced) window.addEventListener('pointermove', onPointer, { passive: true })
-
+    const onLeave = () => {
+      pointer.x = 0
+      pointer.y = 0
+    }
+    if (!reduced) {
+      el.addEventListener('pointermove', onPointer, { passive: true })
+      el.addEventListener('pointerleave', onLeave, { passive: true })
+    }
     const onVisibility = () => {
       visible = document.visibilityState === 'visible'
       if (visible && !reduced) frame = requestAnimationFrame(tick)
@@ -389,7 +404,8 @@ export function CoinWorld({ className = '' }: { className?: string }) {
       cancelAnimationFrame(frame)
       ro.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pointermove', onPointer)
+      el.removeEventListener('pointermove', onPointer)
+      el.removeEventListener('pointerleave', onLeave)
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh
         if (mesh.geometry) mesh.geometry.dispose()
