@@ -125,7 +125,8 @@ wesel/
     src/hero.tsx           Three.js engraved USDC coin, pointer parallax, reduced-motion still
     src/styles.css         intaglio design system (paper, ink, brass, stamp red)
     scripts/deploy-genlayer.mjs  deploys the IC with explicit fee allocations
-  docs/                    architecture, underwriting, settlement, security
+    scripts/live-adversarial.mjs replays the live rejection suite against an approved invoice
+  docs/                    architecture, underwriting, settlement, security, live verification
 ```
 
 ## Quickstart
@@ -214,14 +215,38 @@ once on a transient RPC error.
 | USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Base RPC | `https://sepolia.base.org` |
 
-The credit book is live and empty, so the desk shows real zero counters and empty states rather
-than fake paper. The constructor wired the vault directly, and the liquidity tab reads the vault
-itself: share price 1.0000, `totalAssets` 0. The vault holds no USDC yet, because the deployer
-has testnet ETH but no test USDC; deposits and advances wait on that liquidity.
+The credit book is live. It carries two labelled integration buyers, `Integration Buyer A` and
+`Integration Buyer B`, and three real invoices: two approved (100 and 101 USDC) and one 20 USDC
+receivable that was funded at 19.65 and repaid at face. The 20 USDC invoice was created while
+the invoice floor was temporarily lowered to 10 for the integration run; the floor is back at 50.
+These are on-chain rows created by the live test, not fixtures, and they give the read paths and
+the desk a stable target. The liquidity tab reads the vault directly: share price 1.0178,
+`totalAssets` 20 USDC, `totalBook` 0, with 19.65 shares held by the deployer.
 
-To go end-to-end: send Base Sepolia USDC to `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`
-(Circle's faucet issues it), deposit from the Liquidity tab, then register a buyer and draw a
-bill. Funding is only accepted once `record_funding` can see the vault's USDC transfer.
+To draw a normal bill, the vault needs more Base Sepolia USDC: send it to
+`0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` (Circle's faucet issues it), deposit from the
+Liquidity tab, then register a buyer and draw a bill. Funding is only accepted once
+`record_funding` can see the vault's USDC transfer.
+
+### Live verification
+
+On 30 November 2026 the deployed pair was exercised directly: nine read methods, the full IC
+write surface (registration, activation, evidence refresh, suspension, invoice creation,
+resubmission, underwriting, funding, repayment, pause, relayer, pool wiring, and configuration),
+and eleven adversarial submissions that were mined and rolled back by the contracts. Three
+underwriting rounds returned `APPROVED` at grade C.
+
+The Base pool then ran a complete money cycle: 20 USDC deposited, a 20 USDC invoice funded with
+19.65 USDC, and the position repaid at face for a 0.35 USDC discount. The IC accepted both
+legs only after re-reading the Base receipts. The full transaction table, observed values, and
+the one deliberate limitation of that repayment are in
+[`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+
+The adversarial set covers a paused book, a second underwrite, a wrong buyer wallet, repayment
+and default on an unfunded invoice, a fake Base receipt, a real Base receipt with no USDC
+transfer, duplicate fingerprints, amount bounds, self-financing, and an unknown config key. A
+successful write-off and a buyer-paid (rather than LP-funded) repayment remain Foundry-only;
+the 21 Foundry tests cover both.
 
 ## Parameters
 
@@ -305,5 +330,8 @@ guilloche rosettes, engraved hairline rules. Motion is CSS-only except for the T
 ## Status
 
 Contracts and tests are complete and green (35 Python, 21 Foundry). The Intelligent Contract
-and the Base pool are deployed on testnets; the frontend builds cleanly and reads them
+and the Base pool are deployed on testnets, and the deployed pair has been exercised live on
+both chains: reads, writes, adversarial rollbacks, and a full 20 USDC deposit → fund → repay
+cycle ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)). The pool holds 20 USDC and no open
+position; write-off remains Foundry-only. The frontend builds cleanly and reads the contracts
 directly. Nothing here is audited. Do not point real money at it.

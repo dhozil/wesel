@@ -149,6 +149,12 @@ forge test                                   # 21
   has no self-service path to market a position, by design.
 - **Single RPC for funding and repayment proofs.** Documented above; the fix is two-RPC
   agreement.
+- **Permissionless repayment can manufacture a credit record.** `WeselPool.repay` accepts any
+  payer, and `record_repayment` counts any USDC inflow into the pool. The live integration used
+  recycled LP capital to repay a 20 USDC invoice; the buyer's counters moved to `repaid=1` and
+  `grade_source=REPAYMENT` even though the buyer paid nothing. A supplier can therefore buy its
+  own buyer a clean record. Separate `settled` from `buyer_paid`, persist the payer, and only
+  move reputation when the payer is the listed buyer (or carries a buyer-signed authorization).
 - **Owner manual settlement can flatter a credit file.** `record_repayment_manual` closes an
   invoice without a transfer proof and, like any repayment, can promote the buyer's grade. It
   is owner-only and permanently stamped `MANUAL`, but the owner is trusted not to use it to

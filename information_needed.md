@@ -11,8 +11,8 @@ only you can supply, in the order they block progress.
 | 2 | A funded deployer key | deploys `WeselPool` and `MockUSDC` (or uses Circle's test USDC) | provided: 0.13 ETH at `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`; pool deployed |
 | 3 | An attestor address + how its key is held | signs Funding and Loss receipts | none, you must provide |
 | 4 | A GenLayer account with Studionet funds | deploys `wesel.py` | provided: `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
-| 5 | Test USDC liquidity | the vault is live but holds 0 USDC, so nothing can be deposited or advanced | none — Circle's faucet issues test USDC to any address |
-| 6 | At least one real buyer to demo | the whole product is the underwriting round | none — the book is deployed and empty; the desk shows that honestly |
+| 5 | Test USDC liquidity | the vault holds 20 USDC after the integration cycle; a normal 50 USDC minimum invoice still needs more idle liquidity | none — Circle's faucet issues test USDC to any address |
+| 6 | At least one real buyer to demo | the whole product is the underwriting round | two labelled integration buyers exist on chain; one 20 USDC invoice was funded and repaid, but no real buyer has used the desk |
 
 ## To make the credit opinion credible (weeks)
 
@@ -69,5 +69,6 @@ only you can supply, in the order they block progress.
 4. **No tests for `attest.mjs` itself.** The digest was verified against Solidity by hand and
    with a scratch vector; a committed test that runs the script against `vm.sign` output
    would be better.
-5. **The book has no buyers yet.** The first listing must come from a real DAO with a public
-   treasury page, and its wallet has to confirm the listing before any bill can be drawn.
+5. **The book has no real buyer yet.** It has two labelled integration records, but the
+   first listing must come from a DAO with a public treasury page, and its wallet has to
+   confirm the listing before any bill can be drawn.
