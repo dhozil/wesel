@@ -133,7 +133,7 @@ permanently dead URL burns one attempt, which is a deliberate trade against grie
 Run them:
 
 ```bash
-cd wesel && python -m pytest tests -x -q     # 34
+cd wesel && python -m pytest tests -x -q     # 35
 forge test                                   # 21
 ```
 
@@ -147,7 +147,14 @@ forge test                                   # 21
 - **No legal recourse in the contract.** The receivable ledger is evidence, not a judgment.
 - **Attestor liveness.** If the attestor stops signing, funding and write-off stop. The pool
   has no self-service path to market a position, by design.
-- **Single RPC for repayment proofs.** Documented above; the fix is a two-RPC agreement.
+- **Single RPC for funding and repayment proofs.** Documented above; the fix is two-RPC
+  agreement.
+- **Owner manual settlement can flatter a credit file.** `record_repayment_manual` closes an
+  invoice without a transfer proof and, like any repayment, can promote the buyer's grade. It
+  is owner-only and permanently stamped `MANUAL`, but the owner is trusted not to use it to
+  manufacture a repayment history. Production should make manual closure reputation-neutral
+  (close the book, do not count it as a repayment) or remove the path once RPC redundancy
+  exists.
 
 ## Production checklist
 

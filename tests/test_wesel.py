@@ -474,6 +474,19 @@ def test_repayment_rejects_a_failed_transaction_even_for_the_owner(contract, dir
         contract.record_repayment("inv-001", "0x" + "f0" * 32)
 
 
+def test_manual_repayment_is_owner_only_and_stamped(contract, direct_vm, direct_owner, direct_bob, direct_alice):
+    funded_invoice(contract, direct_vm, direct_owner, direct_bob, direct_alice)
+    direct_vm.sender = direct_bob
+    with direct_vm.expect_revert("owner only"):
+        contract.record_repayment_manual("inv-001", "0x" + "ab" * 32, "rpc down")
+    direct_vm.sender = direct_owner
+    contract.record_repayment_manual("inv-001", "0x" + "ab" * 32, "rpc down")
+    inv = contract.get_invoice("inv-001")
+    assert inv["status"] == "REPAID"
+    assert inv["repayment_source"] == "MANUAL"
+    assert inv["rationale"] == "rpc down"
+
+
 def test_repayment_rejects_short_payments(contract, direct_vm, direct_owner, direct_bob, direct_alice):
     active_buyer(contract, direct_vm, direct_owner, direct_bob)
     open_invoice(contract, direct_alice, direct_vm)

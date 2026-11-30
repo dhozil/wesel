@@ -114,7 +114,7 @@ wesel/
     evm/WeselPool.sol      USDC pool: fund, repay, writeOff, LP shares (ERC-4626-style)
     evm/MockUSDC.sol       6-decimal test dollar
   tests/
-    test_wesel.py          34 direct-mode tests (consensus, guards, settlement, defaults)
+    test_wesel.py          35 direct-mode tests (consensus, guards, settlement, defaults)
     evm/WeselPool.t.sol    21 Foundry tests (shares, receipts, replay, caps, write-off)
   script/Deploy.s.sol      Base Sepolia + local deploy script
   scripts/attest.mjs       reads settlement_receipt, signs EIP-712, optionally submits
@@ -304,6 +304,6 @@ guilloche rosettes, engraved hairline rules. Motion is CSS-only except for the T
 
 ## Status
 
-Contracts and tests are complete and green (34 Python, 21 Foundry). The Intelligent Contract
+Contracts and tests are complete and green (35 Python, 21 Foundry). The Intelligent Contract
 and the Base pool are deployed on testnets; the frontend builds cleanly and reads them
 directly. Nothing here is audited. Do not point real money at it.
