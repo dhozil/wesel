@@ -1,0 +1,11 @@
+{
+  "name": "wesel-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "attest": "node attest.mjs"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  }
+}
