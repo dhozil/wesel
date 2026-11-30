@@ -8,10 +8,11 @@ only you can supply, in the order they block progress.
 | # | Need | Why | Default if you say nothing |
 | --- | --- | --- | --- |
 | 1 | An RPC URL you control for Base Sepolia | `record_repayment` reads receipts from it; a public endpoint can rate-limit or lie | `https://sepolia.base.org` |
-| 2 | A funded deployer key | deploys `WeselPool` and `MockUSDC` (or uses Circle's test USDC) | none, you must provide |
+| 2 | A funded deployer key | deploys `WeselPool` and `MockUSDC` (or uses Circle's test USDC) | provided: 0.13 ETH at `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`; pool deployed |
 | 3 | An attestor address + how its key is held | signs Funding and Loss receipts | none, you must provide |
 | 4 | A GenLayer account with Studionet funds | deploys `wesel.py` | provided: `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
-| 5 | At least one real buyer to demo | the whole product is the underwriting round | none — the book is deployed and empty; the desk shows that honestly |
+| 5 | Test USDC liquidity | the vault is live but holds 0 USDC, so nothing can be deposited or advanced | none — Circle's faucet issues test USDC to any address |
+| 6 | At least one real buyer to demo | the whole product is the underwriting round | none — the book is deployed and empty; the desk shows that honestly |
 
 ## To make the credit opinion credible (weeks)
 

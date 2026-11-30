@@ -177,17 +177,20 @@ once on a transient RPC error.
 | Deploy tx | `0x6f59bf6f724fbfd4222e18d5e8ae7f7a9e8b2884001c3c05726dfd16da5cf216` (ACCEPTED) |
 | Owner / deployer | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
 | Relayer | same account |
-| Pool | `0x0000…0000` — the Base Sepolia vault is not deployed yet |
+| Pool | [`0xaac665b2410ce6ed760c5c1b7a236e590a5021dc`](https://sepolia.basescan.org/address/0xaac665b2410ce6ed760c5c1b7a236e590a5021dc) |
+| Pool deploy tx | `0x0d2f2bf94030c690f2ee3e240d0831f15de546d1c0227f33865c0c0d98d8a68d` |
+| Attestor | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
 | USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Base RPC | `https://sepolia.base.org` |
 
-The credit book is live and empty. `get_config`, `get_stats` and `get_buyers` answer with the
-expected owner, relayer and zero counters. The desk therefore shows empty states rather than
-fake paper; the liquidity tab explains that no vault exists and refuses to offer a deposit.
+The credit book is live and empty, so the desk shows real zero counters and empty states rather
+than fake paper. `set_pool` has been called on the book, and the liquidity tab reads the vault
+directly: share price 1.0000, `totalAssets` 0. The vault holds no USDC yet, because the deployer
+has testnet ETH but no test USDC; deposits and advances wait on that liquidity.
 
-To go end-to-end, deploy `WeselPool` with `script/Deploy.s.sol` on Base Sepolia (the deployer
-needs testnet ETH), put its address in `VITE_POOL_ADDRESS`, and call `set_pool` on the
-Intelligent Contract as the owner. Only then can `record_funding` verify a USDC advance.
+To go end-to-end: send Base Sepolia USDC to `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`
+(Circle's faucet issues it), deposit from the Liquidity tab, then register a buyer and draw a
+bill. Funding is only accepted once `record_funding` can see the vault's USDC transfer.
 
 ## Parameters
 

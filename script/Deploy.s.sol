@@ -19,14 +19,15 @@ contract Deploy is Script {
         address usdc = vm.envOr("USDC_ADDRESS", BASE_SEPOLIA_USDC);
         address attestor = vm.envAddress("ATTESTOR_ADDRESS");
         uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(key);
 
         vm.startBroadcast(key);
-        pool = new WeselPool(usdc, msg.sender, attestor);
+        pool = new WeselPool(usdc, deployer, attestor);
         vm.stopBroadcast();
 
         console2.log("WeselPool", address(pool));
         console2.log("USDC", usdc);
-        console2.log("owner", msg.sender);
+        console2.log("owner", deployer);
         console2.log("attestor", attestor);
     }
 }
@@ -37,9 +38,11 @@ contract DeployLocal is Script {
         uint256 key = vm.envUint("DEPLOYER_PRIVATE_KEY");
         address attestor = vm.addr(key);
 
+        address deployer = vm.addr(key);
+
         vm.startBroadcast(key);
         usdc = new MockUSDC();
-        pool = new WeselPool(address(usdc), msg.sender, attestor);
+        pool = new WeselPool(address(usdc), deployer, attestor);
         vm.stopBroadcast();
 
         console2.log("MockUSDC", address(usdc));
