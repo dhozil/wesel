@@ -184,8 +184,8 @@ export async function send(
 
   onStage?.('SIGNING')
   let fees: { distribution?: unknown; messageAllocations?: unknown; feeValue?: bigint } | undefined
+  const estimateClient = createClient({ chain: CHAIN, account: account as Address })
   try {
-    const estimateClient = createClient({ chain: CHAIN, account: account as Address })
     fees = await estimateClient.estimateTransactionFeesForWrite({
       address: CONTRACT as Address,
       functionName,
@@ -193,7 +193,21 @@ export async function send(
       value: 0n,
     })
   } catch {
-    // Localnet and some Studio deployments do not expose a fee estimator.
+    // Localnet does not charge the Studio fee envelope. On every hosted chain
+    // the fee is mandatory, so fall back to the documented generic envelope
+    // rather than broadcasting without fees.
+    if (CHAIN.id !== localnet.id) {
+      try {
+        fees = await estimateClient.estimateTransactionFees({})
+      } catch (fallbackErr) {
+        const detail = String((fallbackErr as Error)?.message ?? fallbackErr).split('\n')[0].slice(0, 180)
+        throw new Error(`Fee estimation failed for ${functionName}; nothing was sent. ${detail}`)
+      }
+    }
+  }
+
+  if (CHAIN.id !== localnet.id && !fees) {
+    throw new Error(`Fee estimation returned no envelope for ${functionName}; nothing was sent.`)
   }
 
   const hash = (await client.writeContract({

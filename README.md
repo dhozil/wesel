@@ -89,15 +89,19 @@ still owes the full face value on the original date — now to the pool instead 
 | IC deploy tx | `0xea748a6ae0488f32f154ce6dd2482f8df7a742d9db24c83c8dc53c0bf75d0e7e` | `FINALIZED` |
 | Pool deploy tx | `0x0d2f2bf94030c690f2ee3e240d0831f15de546d1c0227f33865c0c0d98d8a68d` | success |
 
-The book currently carries **2 registered buyers, 3 invoices, 1 funded position**. The funded
-20 USDC invoice advanced **19.65 USDC** at a 175 bps discount and settled at face, leaving
-0.35 USDC of pool yield. The liquidity tab reads the vault directly: share price **1.0178**,
-`totalAssets` **20 USDC**, `totalBook` **0**. These are real on-chain rows from the integration
-run, not fixtures, and they give the desk a stable read target.
+The book currently carries **3 registered buyers, 5 invoices, 2 funded positions**. The latest
+10 USDC, 7-day invoice advanced **9.96 USDC** at a 40 bps discount and was repaid at face by
+the buyer's own Base Sepolia wallet. The earlier 20 USDC position advanced 19.65 USDC at 175 bps
+and settled at face; together they leave **0.39 USDC** of pool yield. The liquidity tab reads the
+vault directly: share price **1.0198**, `totalAssets` **20.04 USDC**, `totalSupply` **19.65**,
+`totalBook` **0**.
 
-The one honest shortcut: the test buyer wallet has no key, so the 20 USDC repayment was
-funded from LP capital rather than buyer money. A genuinely buyer-paid settlement and a live
-write-off remain Foundry-only. The full provenance and every transaction hash live in
+Both sides are separate keys, not the same test address: seller `0x99bF…5Db3` created and
+underwrote the invoice; buyer `0x0Eb9…44bc` confirmed its own registration, approved USDC and
+called `repay`; the owner only relayed the funding mirror. The buyer paid 10 USDC and its balance
+fell from 14.90 to 4.90; the pool received the face value. The underwriting evidence was the
+labelled `example.com` test fixture, so the model returned grade C with explicit
+`PLACEHOLDER_EVIDENCE` flags. The full provenance and every transaction hash live in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
 ## The desk
@@ -191,6 +195,14 @@ The IC deploy script exists because Studionet’s default fee fields can revert 
 `FeeValueMustBeNonZero`. It asks the RPC for an estimate and passes the distribution,
 allocations and `feeValue` explicitly.
 
+Contract **writes** use a different call: `estimateTransactionFeesForWrite({ account, address,
+functionName, args })` simulates the exact call, then returns the envelope to pass as
+`fees: { distribution, messageAllocations, feeValue }`. `frontend/scripts/write-fees.mjs` is the
+small shared helper; the UI does the same and never broadcasts without fees. The generic
+`estimateTransactionFees({})` remains for deployment, as the UI's fallback when the exact
+simulation cannot run, and for the adversarial suite, where a deliberate revert must be mined to
+observe the contract's own error.
+
 ## Parameters
 
 | Knob | Value |
@@ -216,9 +228,10 @@ about 11% annualised on capital actually at work.
 | --- | --- |
 | Python direct mode | **35 passing** — consensus, guards, lifecycle, receipts, defaults |
 | Foundry | **21 passing** — shares, receipts, replay, caps, write-off |
-| Live IC read surface | all nine public view methods called against the deployment |
-| Live IC writes | registration, activation, evidence refresh, invoice creation, resubmission, underwriting, funding, repayment, pause, relayer, pool wiring, config |
+| Live IC read surface | config, stats, buyers, invoices, supplier and settlement receipt re-read after the cycle |
+| Live IC writes | registration, buyer confirmation, evidence refresh, invoice creation, underwriting, funding mirror, buyer repayment |
 | Live pool writes | deposits, approvals, `fund`, `repay`, withdrawal, pause checks, zero-value reverts |
+| Independent buyer payment | buyer wallet paid **10 USDC** to the pool; Base receipt `success`, IC settled `RPC` |
 | Adversarial | 11 submissions mined and rolled back on chain |
 
 The adversarial set covers a paused book, a second underwrite, a wrong buyer wallet,
@@ -279,11 +292,13 @@ brass security-thread accents and a glass display case.
 
 **Contracts:** complete and green — 35 Python, 21 Foundry. The IC and Base pool are deployed
 on testnets and have been exercised live on both chains: reads, writes, adversarial rollbacks,
-and a 20 USDC deposit → fund → repay cycle.
+a 20 USDC LP cycle, and a 10 USDC invoice paid by an independent buyer wallet.
 
-**Open gaps:** a live write-off and a genuinely buyer-paid repayment remain Foundry-only; the
-repayment provenance is documented above. The frontend builds cleanly and reads the contracts
-directly. Nothing here is audited. Do not point real money at it.
+**Open gaps:** a live write-off and a live default adjudication remain Foundry-only. The
+independent buyer-paid settlement is no longer a gap: the buyer held its own USDC, approved the
+pool and called `repay`; the IC verified that Base receipt and marked the invoice `REPAID` with
+`source=RPC`. The frontend builds cleanly and reads the contracts directly. Nothing here is
+audited. Do not point real money at it.
 
 ---
 

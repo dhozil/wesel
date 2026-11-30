@@ -26,6 +26,9 @@ function check(name, ok, detail, hash = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name.padEnd(26)} ${hash}  ${String(detail).slice(0, 180)}`)
 }
 
+// Deliberately generic: estimateTransactionFeesForWrite simulates the call and
+// would stop a known revert before broadcast. These checks need a mined,
+// reverted transaction so the guard is proven on-chain.
 async function genericFees() {
   const e = await client.estimateTransactionFees({})
   return { distribution: e.distribution, messageAllocations: e.messageAllocations, feeValue: e.feeValue }

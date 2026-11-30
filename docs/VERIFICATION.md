@@ -1,10 +1,11 @@
 # Live verification — 30 November 2026
 
 This page records what was actually executed against the deployed testnet contracts, not what
-the unit tests intend to prove. Every IC transaction below was broadcast, reached `FINALIZED`,
-and was checked through `getTransaction` / the leader receipt; pool writes were checked through
-`cast` receipts. Adversarial transactions were **actually submitted and rolled back on chain**;
-they were not merely blocked by wallet-side simulation.
+the unit tests intend to prove. The latest independent buyer/seller cycle completed on
+**30 November 2026 at 16:20 UTC+7**. Every IC transaction below reached `FINALIZED`; the leader
+result was `SUCCESS` unless the row explicitly says otherwise. Base writes were checked through
+their receipts and USDC `Transfer` logs. Adversarial transactions were really mined and rolled
+back on chain.
 
 | Item | Value |
 | --- | --- |
@@ -12,101 +13,143 @@ they were not merely blocked by wallet-side simulation.
 | Intelligent Contract | [`0x249eB0Eb4231321b614a35ED797a44dd4eF72001`](https://explorer-studio.genlayer.com/address/0x249eB0Eb4231321b614a35ED797a44dd4eF72001) |
 | Base Sepolia pool | [`0xaac665b2410ce6ed760c5c1b7a236e590a5021dc`](https://sepolia.basescan.org/address/0xaac665b2410ce6ed760c5c1b7a236e590a5021dc) |
 | Base Sepolia USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
-| Owner / relayer / deployer / attestor | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
-| GenLayer signer balance | ~19,432 GEN before the run; the run spent only execution fees |
-| Pool USDC balance | 20 USDC; one 20 USDC position advanced and repaid |
-| Pool shares | 19.65 held by the deployer; `totalSupply` 19.65 |
+| Owner / relayer / attestor | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
+| Seller / supplier | `0x99bF44395CaC814E671ADFF8b69d968Fac4e5Db3` |
+| Buyer | `0x0Eb9431eDdbF170d2224F4f9E47D4DD68b6c44bc` |
+| Invoice | `live-inv-mx31yemo` — 10 USDC, 7 days, grade C |
+| Buyer record | `live-buyer-mx30wi8v` — ACTIVE, verified, limit 75,000 USDC |
 
-## Read surface
+## What the independent cycle proved
 
-All nine public view methods were called against the live contract.
+Three distinct keys were used. The owner relayed funding but did not pay the buyer's debt; the
+seller created and underwrote the invoice; the buyer confirmed its own registration, approved USDC
+and called `repay` from its own Base Sepolia wallet.
 
-| Method | Observed |
+| Step | Signer | Call | Transaction | Observed |
+| --- | --- | --- | --- | --- |
+| Register buyer | owner | `register_buyer('live-buyer-mx30wi8v', …)` | `0x38130ab36e480d28d85f7bbbdb3bc94f6e924dc4b35d249c785de4b879f87be3` | `FINALIZED`, buyer ACTIVE after its own confirmation |
+| Lower floor | owner | `set_config('min_invoice', 10_000_000)` | `0x22775f5c27c7af320ca4228d4a7486219cf583891ec858a3db40b6ed15dbba5c` | `FINALIZED` |
+| Create invoice | seller | `create_invoice('live-inv-mx31yemo', …)` | `0x71d8b28cbf9d16e9acfe49e4b427d31ae67dc291dffbfc55260ec728a2e14528` | `FINALIZED`; 10 USDC, 7 days |
+| Underwrite | seller | `underwrite('live-inv-mx31yemo')` | `0x6afc610f105d600586046704d9db9741ce76ed986d54fdec5fff7590d0072d54` | `FINALIZED`; grade C, advance 9.96 USDC, 40 bps |
+| Fund | owner LP | `fund(receipt, signature)` on Base | `0xacc664d9e939a4c14809b4123d172c20105e852e9e681ec7fab894473f45b37a` | success; pool → seller 9.96 USDC |
+| Record funding | owner relayer | `record_funding(invoice, baseTx)` | `0xb645f913a8d9d8853ecd6a0af6af2ad6855ec247f1cad2f4bb819441df70f382` | `FINALIZED`; invoice FUNDED |
+| Approve USDC | buyer | `approve(pool, 10 USDC)` on Base | `0xa9ed25e70380d7225c0fccff33005fb3e2d5c59d3beb88f726fbfc40360168fa` | success |
+| Repay | buyer | `repay(invoiceKey, 10 USDC)` on Base | `0xa4af3302f96b4f29f9739eb656d43b2c580ad2173f94a39c4a1de6655f2dbe96` | success; buyer → pool 10 USDC |
+| Record repayment | buyer | `record_repayment(invoice, baseTx)` | `0x2ca7a9b04675b9951fe6065d78e7e80c91dd09b482f5e35d4782d942ea1764fe` | `FINALIZED`; REPAID, `source=RPC` |
+| Restore floor | owner | `set_config('min_invoice', 50_000_000)` | `0xffc502c7ca7fd7d26dcc17c44a9ad8eda114afe4b97a643b43a3970da270efda` | `FINALIZED` |
+
+The buyer's registration was confirmed from its own wallet: `confirmed_at=1796028429`, and
+`get_buyer` returns `status=ACTIVE`, `verified=true`. The buyer's confirmation transaction is part
+of the same registration flow; the final state, not a screenshot, is the evidence.
+
+### Underwriting result
+
+`get_invoice('live-inv-mx31yemo')` returned:
+
+```json
+{
+  "status": "REPAID",
+  "grade": "C",
+  "advance_amount": 9960000,
+  "discount_bps": 40,
+  "attempts": 1,
+  "repaid_amount": 10000000,
+  "repayment_source": "RPC",
+  "risk_flags": "PLACEHOLDER_EVIDENCE,UNVERIFIED_TREASURY,NO_BUYER_PAYMENT_HISTORY,UNVERIFIED_DELIVERY,TESTNET_SETTLEMENT,wallet-not-on-treasury-page"
+}
+```
+
+The evidence URLs for this test were the labelled `example.com` fixture, so the model correctly
+flagged placeholder evidence and returned grade C. That is a test grade, not a real credit
+assessment. The digest binding is still real:
+
+```text
+evidence_urls = treasury=https://example.com | governance=https://example.com | po=https://example.com | delivery=https://example.com
+SHA-256        = 0xed97f7078d8f5d8c3440cd548a19730c62685b4691f636a3a70e968631cea576
+evidence_hash  = 0xed97f7078d8f5d8c3440cd548a19730c62685b4691f636a3a70e968631cea576
+```
+
+## State reads after the cycle
+
+| Read | Observed |
 | --- | --- |
-| `get_config()` | owner and relayer as above; pool `0xaac6…21dc`; USDC `0x036c…cf7e`; `paused=false`; `min_invoice=50` (restored after the test); `max_late_days=180`; invoice range 50–250,000 USDC; tenor 7–180 days |
-| `get_stats()` | 2 buyers registered, 1 confirmed, 3 invoices created, 3 approved, 1 funded, 1 repaid, 0 declined, 0 defaulted; `advance_volume=19.65` USDC, `write_off_volume=0` |
-| `get_buyers(100,0)` | `Integration Buyer A` and `Integration Buyer B`, both grade C, limit 75,000 USDC each |
-| `get_buyer('itest-buyer-mx2r6w7r')` | `ACTIVE`, verified, wallet `0x1111…1111`, grade C, `grade_source=REPAYMENT`, lifetime advanced 19.65 USDC, lifetime repaid 20 USDC, outstanding 0, 75,000 USDC available |
-| `get_invoices('ALL',100,0)` | three invoices: 20 USDC `REPAID`, 101 USDC `APPROVED`, 100 USDC `APPROVED`; all grade C |
-| `get_invoice('itest-funded-mx2skh0x')` | face 20 USDC, discount 175 bps, advance 19.65 USDC, `REPAID`, funding and repayment transactions set, `repayment_source=RPC` |
-| `get_invoice('itest-inv-mx2r6w7r')` | face 100 USDC, advance 98.25 USDC; `due_at=0` because it was never funded |
-| `get_invoice('itest-inv2-mx2rlovd')` | face 101 USDC, advance 99.2325 USDC |
-| `get_supplier(owner)` | owner address, invoice count, and volume update after the funded cycle |
-| `preview_quote('B',45)` | discount 135 bps, advance 9,865 bps — the README's 41,433 USDC example |
-| `settlement_receipt('itest-funded-mx2skh0x')` | `kind=FUND`, face 20 USDC, advance 19.65 USDC, bound to the invoice |
+| `get_config()` | `min_invoice=50` USDC, `max_invoice=250,000` USDC, tenor 7–180 days, `paused=false`; relayer `0x3958…98E0`; pool `0xaac6…21dc` |
+| `get_stats()` | 3 buyers registered, 2 confirmed, 5 invoices created, 4 approved, 2 funded, 2 repaid, 0 declined, 0 defaulted; `advance_volume=29.61` USDC; `write_off_volume=0` |
+| `get_buyer('live-buyer-mx30wi8v')` | ACTIVE, verified, grade C (`grade_source=REPAYMENT`), limit 75,000 USDC, lifetime advanced 9.96 USDC, lifetime repaid 10 USDC, outstanding 0, available 75,000 |
+| `get_invoice('live-inv-mx31yemo')` | 10 USDC face, 9.96 USDC advance, 40 bps, `REPAID`, `repaid_amount=10,000,000`, `repayment_source=RPC`, funding and repayment Base hashes set |
+| `get_supplier(seller)` | 1 invoice, 1 funded, 1 repaid, `open_face=0` |
+| `settlement_receipt('live-inv-mx31yemo')` | `kind=FUND`, `face_amount=10,000,000`, `advance_amount=9,960,000`, `status=REPAID`, nonce `1796030213` |
+| `get_invoices('ALL',100,0)` | 5 rows: 2 REPAID, 2 APPROVED, 1 DRAFT |
+| `get_buyers(100,0)` | 3 rows, including the independent buyer above |
 
-The invoice's `evidence_urls` string was hashed in Node with SHA-256 and compared with
-`evidence_hash`: `0xd9c443ead9bbb3526d5301ed214be36d196dab482276835d9387c0d212a71515` matched.
-That is the same digest the contract's validator re-computes, so the evidence binding survives
-a real consensus round.
+The live book also still carries the two earlier integration invoices and Buyer A/B rows. They
+are permanent testnet history, not fixtures invented by the frontend.
 
-## Successful writes
+## Base Sepolia settlement
 
-### Intelligent Contract
+| Item | Value |
+| --- | --- |
+| Pool `totalAssets` | **20.04 USDC** |
+| Pool `totalSupply` | **19.65 shares** |
+| Pool `idleLiquidity` | **20.04 USDC** |
+| Implied share price | **1.0198** |
+| Seller USDC | 33.96 (24.00 before + 9.96 advance) |
+| Buyer USDC | **4.90** (14.90 before − 10.00 repayment) |
+| Pool USDC | 20.04 |
+| Owner USDC | 20.00 (unchanged) |
 
-| Method | Value written | Transaction |
-| --- | --- | --- |
-| `pause(true)` | pause the book | `0xa9fe8efac4d3d0db219c3c177a21ddfdaa2ebb4bfd71949d9ceb82d5b26876d4` |
-| `pause(false)` | reopen the book | `0xf1ef6632770a7df8ae15570c210724aa782eba1e935a1e1745c4c452488439bb` |
-| `register_buyer('itest-buyer-…')` | Integration Buyer A, wallet `0x1111…1111` | `0x1614dfbb1cfc539051eda3276f7df7b5b92312a18ce789fd331ad9f8f8a8df1b` |
-| `verify_buyer('itest-buyer-…')` | activate A after review | `0xcd31658abbe4bcdb25172d25b3ad801182d677b6ef2fb22e42882ff2154bc171` |
-| `update_buyer_evidence` | refresh A's treasury and governance URLs | `0xe457553e667b470d5fa61ed5b3a68049a999d6022a8f6e9b16c0a30a77464ccc` |
-| `set_buyer_status('SUSPENDED')` | suspend A | `0x5e140fb405e95117d836d9e29d5c0a4d42f4e407dfa564b60859139596f85f73` |
-| `set_buyer_status('ACTIVE')` | reactivate A | `0x83dc5692c6493f8b3e818a7ac6ad30f339d9b06b88dff4794272daee64646577` |
-| `create_invoice('itest-inv-…')` | 100 USDC, 30 days, A | `0x783f5d4341fecd445964a014cae7e3a2c4cbeae764bbb9c4e43461450c7e62bc` |
-| `resubmit_invoice` | new delivery URL and note | `0xedb0b78bc7ec9fb75de372398fea56b4e1818b338f0ed8da41434fe1a12ff2bc` |
-| `register_buyer('itest-self-…')` | Integration Buyer B, wallet = owner | `0xc39ca82dfcf42c99b94d84fd096bf00c8ea6109785f34d3d68a7c03ad8220268` |
-| `verify_buyer('itest-self-…')` | activate B | `0xf0887fbea0b51066399b280249edf93b488e602e1aec8f3d5fde2d222d34817e` |
-| `confirm_buyer('itest-self-…')` | B confirms from its listed wallet | `0xdc644daed5ceb9cf329a19ad98e96a989f9f25da63dc3eeb17e9ab2c34c707c9` |
-| `create_invoice` | 101 USDC, 30 days, B | `0xbf843d1a01a301914b8a82a32618af691b7ab5e7123291943485a58774a84d29` |
-| `underwrite` | B's invoice, full Web/LLM round | `0x16d80e24bfa3bfe1510a193ad0a137d09b67b6bb1d74d02357d9fc3dc104d4f8` |
-| `set_relayer(owner)` | idempotent owner write | `0xe6a88f61a6e4a5cd6a0eca7e0ca5e4a3a1c3c46b6b3ef8af5484250136ae4161` |
-| `set_pool(pool, rpc, usdc)` | idempotent wiring write | `0xd7e0ac788fdb95c655b005103857bf297e18754ecd24a088b23b727fa9dc471d` |
-| `set_config('grace_days',7)` | idempotent config write | `0x31b6c6ed3571d3a329430a2ce5e48b00e370ea64b2e96c3e0ff53710f776ce1d` |
-| `set_config('min_invoice',10)` | temporary floor for a 20 USDC invoice | `0x04a8168ea99f2927521a0524e17807a205816a5307ae5d4c41b77755da538010` |
-| `create_invoice('itest-funded-…')` | 20 USDC, 30 days, A | `0x98a992b9e2023945f1aa6f16273c560e2f1c9a349b5a60f2c230aca8c5ef2236` |
-| `underwrite('itest-funded-…')` | third Web/LLM round, grade C | `0xcd56fb063febf4acb86e81cfbb10325b4af8749e18bee075b6985ab1fed2f336` |
-| `record_funding` | verified `0x3edd…b69d`, status `FUNDED` | `0x42e0a32a831ffb131c319967e0876401140932dcbd13641c27775a32898d365a` |
-| `record_repayment` | verified `0x5db5…0c61`, status `REPAID`, source `RPC` | `0x44b06e47a8e037eec4998b318007621ca578d1050c1ccab3c6d0c52e48dc48fe` |
-| `set_config('min_invoice',50)` | restore the production floor | `0x43c8c524dc45fca3a7fa4e8ee785dc8d7f63470ecf432a778bd3091cd3762194` |
+The funding receipt is decisive:
 
-### Base pool
+```text
+0xacc664d9e939a4c14809b4123d172c20105e852e9e681ec7fab894473f45b37a
+status  = success
+from    = 0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0 (owner LP)
+to      = 0xaac665b2410ce6ed760c5c1b7a236e590a5021dc (pool)
+Transfer pool -> seller 0x99bF...5Db3 = 9.96 USDC
+```
 
-Three ERC-20 approvals (20, 19.65, and 20 USDC) were also sent to the pool. The owner writes
-plus the complete cycle:
+The repayment receipt is the proof that this was buyer money:
 
-| Step | Transaction | Result |
-| --- | --- | --- |
-| `setFundingPaused(true)` | `0x5a7d1b8ace327fa5215fde42072d222fc55797e15c5a8f3b453569b0835e2e1b` | success, block `0x3e6cbbd` |
-| `setFundingPaused(false)` | `0xc5c247e7b2cb61f59f50597240a1f81f26c84b0e38df6618688bc9d96f408e40` | success, block `0x3e6cbcd` |
-| `deposit(20)` | `0xf4d55da9e3efacfd13490939573d0a60b93ddef888e3ec5b35c58fc1b111728c` | 20 shares minted; `totalAssets=20` |
-| `fund(receipt, signature)` | `0x3edda9b0f2bf257fafc564ebc7c1dd8db75b35fa1258e99f4ef60faac4dbb69d` | 19.65 USDC paid to supplier; position open |
-| `deposit(19.65)` | `0x62a6ed62f80287b4f81643561c0d7eef2e0ad94e8581f9506bd10ed4419ff960` | idle liquidity raised to 20 |
-| `withdraw(20 shares)` | `0x0be678d7a4d43dcf3f937625f76c1ac9e22cb99f7f412468641b03e080e19608` | 20 USDC returned (share price still 1.0) |
-| `repay(invoiceKey, 20)` | `0x5db5e5db25f724671e84fdb5d46a76446709716aa160c3ee1188869c7e960c61` | position `Repaid`; 0.35 USDC discount remains |
+```text
+0xa4af3302f96b4f29f9739eb656d43b2c580ad2173f94a39c4a1de6655f2dbe96
+status  = success
+from    = 0x0Eb9431eDdbF170d2224F4f9E47D4DD68b6c44bc (buyer)
+to      = 0xaac665b2410ce6ed760c5c1b7a236e590a5021dc (pool)
+Transfer buyer -> pool = 10.00 USDC
+```
 
-Each of the three underwriting rounds returned `APPROVED` at grade C. The model saw placeholder
-`example.com` evidence and the repeated-1 treasury wallet, and said so in its rationale; the
-deterministic engine still priced them at the grade-C base rate (175 bps for 30 days).
+`getTransaction('0x2ca7…64fe').sender` is also the buyer wallet. The IC's `record_repayment`
+entry point is deliberately permissionless: anyone may submit a real receipt, but the contract
+re-reads the Base transaction, requires a successful USDC transfer to the pool of at least face
+value, and only then marks the invoice paid. The economic payer is the buyer; the caller was the
+buyer too.
 
-## The funded cycle, including its one honest shortcut
+## Write fees
 
-1. The invoice floor was lowered to 10 USDC, a 20 USDC, 30-day invoice was created for Buyer A,
-   and underwriting returned grade C with a 19.65 USDC advance.
-2. `settlement_receipt` returned `due_at=0` with `tenor_days=30`. `scripts/attest.mjs` anchored
-   the due date at signing time and signed the EIP-712 funding receipt; the pool's stored
-   `dueAt` is 12 seconds ahead of the IC's mirror because two clocks were involved.
-3. `fund` paid 19.65 USDC to the supplier. `record_funding` re-read the Base receipt, matched
-   the pool → supplier transfer, and moved the invoice to `FUNDED`.
-4. **The buyer did not pay the repayment.** To get 20 USDC to the pool, the harness deposited
-   19.65 USDC of the remaining LP capital and withdrew 20 shares, then approved and called
-   `repay`. `record_repayment` re-read that receipt, saw 20 USDC arrive at the pool, and marked
-   the invoice `REPAID` with `source=RPC`. This is an owner-funded repayment, not buyer money.
-   It proves the receipt path; it also exposes the provenance gap documented in
-   [`SECURITY.md`](SECURITY.md#accepted-risks).
-5. The pool now holds 20 USDC, `totalSupply=19.65`, `totalBook=0`, `totalFace=0`, and a share
-   price of 1.0178. The deployer holds 19.65 shares and 20 USDC outside the pool. The 0.35 USDC
-   discount is real profit inside the pool.
+Every IC write in the latest cycle used the write-specific estimator and passed the complete
+envelope:
+
+```ts
+const fees = await client.estimateTransactionFeesForWrite({
+  account, address, functionName, args, value: 0n,
+})
+await client.writeContract({
+  account, address, functionName, args,
+  fees: {
+    distribution: fees.distribution,
+    messageAllocations: fees.messageAllocations,
+    feeValue: fees.feeValue,
+  },
+})
+```
+
+Observed fees (GEN, 18 decimals): `set_config` and `create_invoice` 0.000377414400010352;
+`underwrite` 0.000387168000010352; `record_funding` 0.000377817600010352; `record_repayment`
+0.000377990400010352. This is why the old `fees are required on this chain` error no longer
+appears: the UI and the scripts never call `writeContract` without an envelope on a hosted chain.
+The UI first tries `estimateTransactionFeesForWrite` and falls back to the documented generic
+`estimateTransactionFees({})` if the exact simulation cannot run. Deployment and the adversarial
+reverts deliberately use the generic estimate so a known revert can be mined and inspected.
 
 ## Adversarial writes
 
@@ -114,7 +157,8 @@ deterministic engine still priced them at the grade-C base rate (175 bps for 30 
 before broadcast. The suite deliberately asks for **generic fees** with
 `estimateTransactionFees({})`, passes them to `writeContract`, and then reads
 `consensus_data.leader_receipt[0].result.payload`. Each row below is therefore a real
-transaction that reached consensus and rolled back with the contract's own message.
+transaction that reached consensus and rolled back with the contract's own message. These were
+executed against the same deployment before the latest cycle; they remain valid guards.
 
 | Attack | Rejection | Transaction |
 | --- | --- | --- |
@@ -130,25 +174,21 @@ transaction that reached consensus and rolled back with the contract's own messa
 | Buyer finances its own invoice (buyer wallet = supplier) | `[EXPECTED] a buyer cannot finance its own invoice` | `0x8fd589784dbfb43fb4f99cca2875451251e71bfc15551e439debb2c468153e6f` |
 | Set an unknown config key | `[EXPECTED] unknown config key` | `0x5b3fdabed01f32016f7fd27594316f102bb878f55157ed430ad484825ec836bb` |
 
-After all eleven attempts, `get_invoice('itest-inv-mx2r6w7r')` still returned `APPROVED` with an
-empty `funding_tx`. Nothing was written by a rejected transaction.
-
-The real-receipt row is the important cross-chain check. It used Base tx
-`0x5a7d1b8ace327fa5215fde42072d222fc55797e15c5a8f3b453569b0835e2e1b` (the pool pause
-transaction). The IC fetched that receipt successfully, saw no pool → supplier USDC `Transfer`,
-and rejected it. A fake hash and a real-but-unrelated hash therefore fail at different layers,
-as they should.
+After all eleven attempts, the approved invoice used for the replay still had no `funding_tx`.
+Nothing was written by a rejected transaction. The real-receipt row used Base pause tx
+`0x5a7d1b8ace327fa5215fde42072d222fc55797e15c5a8f3b453569b0835e2e1b`: the IC fetched it
+successfully, saw no pool → supplier USDC `Transfer`, and rejected it. A fake hash and a real but
+unrelated hash therefore fail at different layers.
 
 ## Base pool guards
 
-The pool reads before the economic cycle were all zero; after it, `totalAssets=20`, `totalSupply`
-and the deployer share balance are 19.65, and `idleLiquidity=20`. The immutable wiring reads at
-deployment and is unchanged: `usdc()` is the canonical Base Sepolia USDC, owner and attestor are
-the deployer, `gracePeriod=604800`, `maxFaceAmount=1,000,000`, `maxAdvanceAmount=1,000,000`, and
+The pool reads after the cycle: `totalAssets=20.04`, `totalSupply=19.65`, `idleLiquidity=20.04`.
+Immutable wiring is unchanged: canonical USDC, owner and attestor are the deployer,
+`gracePeriod=604800`, `maxFaceAmount=1,000,000`, `maxAdvanceAmount=1,000,000`, and
 `maxBuyerExposure=250,000`.
 
-Guard checks (gas estimation reverted, so no transaction was mined — the expected outcome for
-a call that can never succeed):
+Guard checks (gas estimation reverted, so no transaction was mined — the expected outcome for a
+call that can never succeed):
 
 | Call | Revert |
 | --- | --- |
@@ -158,34 +198,47 @@ a call that can never succeed):
 | `writeOff(zero receipt, 0x)` | `UnknownPosition()` |
 | `fund(zero receipt, 0x)` | `AmountOutOfBounds()` |
 
-## What could not be executed, and why
+## What was not executed, and why
 
-- **Successful write-off.** The only position was repaid, not overdue. Foundry covers the
+- **Successful write-off.** The latest position was repaid, not overdue. Foundry covers the
   success path, loss bounds, and one-time receipts.
 - **Adjudicated default.** Requires a funded position past its due date plus the grace period.
   The bounded 180-day path is covered by direct-mode tests.
-- **A buyer-paid repayment.** The buyer wallet for the 20 USDC invoice is a test address with
-  no key, so the repayment was funded from LP capital. This is the provenance limitation above,
-  not a missing code path.
 - **`record_repayment_manual`.** Owner-only, destructive to credit history, and deliberately not
   run against the demo book. Its guard and `MANUAL` stamp are covered by direct-mode tests.
-- **Pool signature forgery.** The pool has idle liquidity now, so a crafted receipt can reach
-  the signature check; it is covered by the Foundry suite with funded fixtures rather than a
-  live forged signature.
+- **Pool signature forgery.** The pool has idle liquidity, so a crafted receipt can reach the
+  signature check; it is covered by the Foundry suite with funded fixtures rather than a live
+  forged signature.
+- **A real credit assessment.** The buyer evidence is the labelled `example.com` fixture. The
+  grade C is the model's response to that test input, not an underwriting opinion about the
+  buyer. The payment, receipt verification and settlement are real.
 
 ## Reproduce
 
-The adversarial replay is committed and parameterised by an approved invoice:
+The three-key driver is committed. It never prints a private key; it prints addresses, fees and
+transaction hashes only.
 
 ```powershell
 cd frontend
-$env:GENLAYER_KEY=(Select-String -Path 'D:\Genlayer-project\wallet\.env' -Pattern 'GENLAYER_DEV_KEY=(.+)').Matches[0].Groups[1].Value.Trim()
+$env:OWNER_KEY='0x...'
+$env:SELLER_KEY='0x...'
+$env:BUYER_KEY='0x...'
+node scripts/live-cycle.mjs
+```
+
+The buyer must already hold Base Sepolia USDC and ETH. `AMOUNT_USDC`, `TENOR_DAYS`, `BASE_RPC`,
+and `EVIDENCE_URL` are optional. To resume an existing row without registering again, set
+`BUYER_ID` and/or `INVOICE_ID`. The shared fee helper is `scripts/write-fees.mjs`.
+
+The adversarial replay is parameterised by an approved invoice:
+
+```powershell
+cd frontend
+$env:GENLAYER_KEY='0x...'
 npm run test:live:adversarial -- itest-inv-mx2r6w7r itest-buyer-mx2r6w7r
 ```
 
-It writes real transactions and spends GEN. Each check prints the payload and transaction hash;
-the process exits non-zero if any guard fails to fire or if the invoice changes state. Unit and
-Foundry suites remain the fast, offline gates:
+Offline gates:
 
 ```powershell
 cd wesel
@@ -193,14 +246,11 @@ python -m pytest tests -q          # 35 passed
 forge test                         # 21 passed
 ```
 
-The funded cycle used the IC's `set_config`, `create_invoice`, `underwrite`, `record_funding`,
-and `record_repayment`, plus the pool's `deposit`, `fund`, `withdraw`, and `repay`; the hashes
-above are the durable record. The temporary driver scripts were removed after the run.
-
 ## State left behind
 
-Three clearly labelled records remain on the live book: `Integration Buyer A` with a 100 USDC
-approved invoice and a 20 USDC repaid invoice, and `Integration Buyer B` with a 101 USDC approved
-invoice. They are real on-chain rows created by this run, not fixtures. The pool holds 20 USDC
-and 19.65 shares; the invoice floor is back at 50 USDC. The contract has no delete, so these
-rows are permanent testnet history.
+Three clearly labelled buyers remain: the two older integration buyers and the independent
+`live-buyer-mx30wi8v`. Five invoices remain: two REPAID, two APPROVED, one DRAFT.
+The pool holds **20.04 USDC** against **19.65 shares**; the invoice floor is back at **50 USDC**.
+The contract has no delete, so these are permanent testnet rows.
+
+Everything here is testnet-only and unaudited. The USDC has no real value.

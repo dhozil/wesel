@@ -11,15 +11,16 @@ only you can supply, in the order they block progress.
 | 2 | A funded deployer key | deploys `WeselPool` and `MockUSDC` (or uses Circle's test USDC) | provided: 0.13 ETH at `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0`; pool deployed |
 | 3 | An attestor address + how its key is held | signs Funding and Loss receipts | none, you must provide |
 | 4 | A GenLayer account with Studionet funds | deploys `wesel.py` | provided: `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
-| 5 | Test USDC liquidity | the vault holds 20 USDC after the integration cycle; a normal 50 USDC minimum invoice still needs more idle liquidity | none — Circle's faucet issues test USDC to any address |
-| 6 | At least one real buyer to demo | the whole product is the underwriting round | two labelled integration buyers exist on chain; one 20 USDC invoice was funded and repaid, but no real buyer has used the desk |
+| 5 | Test USDC liquidity | the vault holds 20.04 USDC after the latest cycle; a normal 50 USDC minimum invoice still needs more idle liquidity | none — Circle's faucet issues test USDC to any address |
+| 6 | At least one real buyer to demo | the whole product is the underwriting round | three labelled test buyers exist on chain; the latest 10 USDC invoice was funded and repaid by the buyer's own wallet, but its evidence is the `example.com` fixture, not a real DAO treasury |
 
 ## To make the credit opinion credible (weeks)
 
 - **Two or three real buyer treasury URLs.** They must return server-rendered text (a
   dashboard, a `/treasury` docs page, a Dune embed with static fallback), not a JavaScript
   shell. If the wallet address appears on the page, `wallet_listed` is true and grading is
-  materially better.
+  materially better. The committed live-cycle harness defaults to `example.com`; replace it
+  with these URLs before treating a grade as a credit opinion.
 - **A governance URL per buyer**, even if it is only a forum category. Without it, grade B is
   the realistic ceiling.
 - **A view on the grade rubric.** The current thresholds (A/B/C/D) are reasonable but not
@@ -69,6 +70,6 @@ only you can supply, in the order they block progress.
 4. **No tests for `attest.mjs` itself.** The digest was verified against Solidity by hand and
    with a scratch vector; a committed test that runs the script against `vm.sign` output
    would be better.
-5. **The book has no real buyer yet.** It has two labelled integration records, but the
-   first listing must come from a DAO with a public treasury page, and its wallet has to
-   confirm the listing before any bill can be drawn.
+5. **The book has no real buyer yet.** It has three labelled test records and a proven
+   buyer-paid settlement, but the first real listing must come from a DAO with a public
+   treasury page, and its wallet has to confirm the listing before any bill can be drawn.
