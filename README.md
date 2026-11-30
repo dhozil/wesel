@@ -80,6 +80,8 @@ still owes the full face value on the original date — now to the pool instead 
 
 ## Live on testnet
 
+**Frontend:** [wesel.vercel.app](https://wesel.vercel.app)
+
 | Component | Address | Network |
 | --- | --- | --- |
 | Credit book | [`0x249eB0Eb4231321b614a35ED797a44dd4eF72001`](https://explorer-studio.genlayer.com/address/0x249eB0Eb4231321b614a35ED797a44dd4eF72001) | GenLayer Studionet (`61999`) |

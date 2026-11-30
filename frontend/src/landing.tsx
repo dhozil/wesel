@@ -33,7 +33,12 @@ function Tape({ book, error }: { book: Book | null; error: string }) {
             <dt>{cell.label}</dt>
             <dd>
               {cell.value}
-              {cell.unit ? <small>{cell.unit}</small> : null}
+              {cell.unit ? (
+                <small>
+                  <span aria-hidden="true"> · </span>
+                  {cell.unit}
+                </small>
+              ) : null}
             </dd>
           </dl>
         ))}

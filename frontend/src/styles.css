@@ -365,7 +365,7 @@ img, svg { display: block; }
   line-height: 1;
   letter-spacing: -0.01em;
 }
-.tape__cell dd small { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; color: var(--brass-2); margin-left: 4px; }
+.tape__cell dd small { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; color: var(--brass-2); margin-left: 2px; }
 .tape__offline { color: rgba(243, 234, 215, 0.55); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; }
 
 /* ---------------------------------------------------------------- sections */
