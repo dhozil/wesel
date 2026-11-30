@@ -14,7 +14,8 @@ export const POOL = (import.meta.env.VITE_POOL_ADDRESS ?? '').trim() as Address
 export const USDC = (import.meta.env.VITE_USDC_ADDRESS ??
   '0x036CbD53842c5426634e7929541eC2318f3dCF7e') as Address
 export const RPC = import.meta.env.VITE_BASE_RPC ?? 'https://sepolia.base.org'
-export const POOL_CONFIGURED = /^0x[0-9a-fA-F]{40}$/.test(POOL)
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+export const POOL_CONFIGURED = /^0x[0-9a-fA-F]{40}$/.test(POOL) && POOL.toLowerCase() !== ZERO_ADDRESS
 
 const transport = http(RPC)
 export const publicClient = createPublicClient({ chain: baseSepolia, transport })

@@ -177,6 +177,8 @@ def test_deploy_defaults(contract):
     assert cfg["usdc"] == USDC
     assert cfg["paused"] is False
     assert cfg["base_discount_bps"]["A"] == 45
+    assert cfg["min_tenor_days"] == 7
+    assert cfg["max_discount_bps"] == 1800
 
 
 def test_buyer_starts_pending_until_wallet_confirms(contract, direct_vm, direct_owner, direct_bob):

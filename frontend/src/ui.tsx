@@ -1,123 +1,67 @@
-import type { ReactNode } from 'react'
-import type { Grade } from './types'
-import { gradeLabel } from './format'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Grade, Status } from './types'
+import { statusLabel } from './format'
 
-export function Chip({
+export function Reveal({
   children,
-  tone = 'neutral',
+  delay = 0,
+  className = '',
+  as: Tag = 'div',
 }: {
   children: ReactNode
-  tone?: 'neutral' | 'good' | 'warn' | 'bad' | 'quiet'
+  delay?: number
+  className?: string
+  as?: 'div' | 'section' | 'li' | 'article' | 'header'
 }) {
-  return <span className={`chip chip--${tone}`}>{children}</span>
-}
-
-export function Stat({
-  label,
-  value,
-  hint,
-  accent,
-}: {
-  label: string
-  value: ReactNode
-  hint?: ReactNode
-  accent?: boolean
-}) {
+  const ref = useRef<HTMLElement | null>(null)
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    if (!('IntersectionObserver' in window)) {
+      setSeen(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setSeen(true)
+          io.disconnect()
+        }
+      },
+      { rootMargin: '0px 0px -8% 0px', threshold: 0.06 },
+    )
+    io.observe(node)
+    return () => io.disconnect()
+  }, [])
   return (
-    <div className={`stat${accent ? ' stat--accent' : ''}`}>
-      <span className="stat__label">{label}</span>
-      <span className="stat__value">{value}</span>
-      {hint ? <span className="stat__hint">{hint}</span> : null}
-    </div>
-  )
-}
-
-export function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string
-  hint?: string
-  children: ReactNode
-}) {
-  return (
-    <label className="field">
-      <span className="field__label">{label}</span>
+    <Tag
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ref={ref as any}
+      className={`reveal ${seen ? 'is-in' : ''} ${className}`}
+      style={{ ['--d' as string]: `${delay}ms` }}
+    >
       {children}
-      {hint ? <span className="field__hint">{hint}</span> : null}
-    </label>
+    </Tag>
   )
 }
 
-export function GradeBadge({ grade, size = 'md' }: { grade: Grade | ''; size?: 'sm' | 'md' }) {
+export function GradeBadge({ grade }: { grade: Grade | '' }) {
+  if (!grade) return <span className="badge badge--ghost">—</span>
   const tone = grade === 'A' ? 'a' : grade === 'B' ? 'b' : grade === 'C' ? 'c' : 'd'
-  return (
-    <span className={`grade grade--${tone} grade--${size}`} title={gradeLabel(grade)}>
-      {grade || '–'}
-    </span>
-  )
+  return <span className={`badge badge--${tone}`}>Grade {grade}</span>
 }
 
-export function Meter({ used, total }: { used: number; total: number }) {
-  const ratio = total > 0 ? Math.min(1, used / total) : 0
-  const tone = ratio > 0.85 ? 'bad' : ratio > 0.6 ? 'warn' : 'good'
-  return (
-    <div className="meter" role="progressbar" aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}>
-      <span className={`meter__fill meter__fill--${tone}`} style={{ width: `${ratio * 100}%` }} />
-    </div>
-  )
+export function StatusBadge({ status }: { status: Status }) {
+  const tone = status === 'REPAID' ? 'a' : status === 'FUNDED' ? 'ink' : status === 'DECLINED' || status === 'DEFAULTED' || status === 'LATE' ? 'd' : 'ghost'
+  return <span className={`badge badge--${tone}`}>{statusLabel(status)}</span>
 }
 
-export function Modal({
-  open,
-  title,
-  eyebrow,
-  onClose,
-  children,
-  wide,
-}: {
-  open: boolean
-  title: string
-  eyebrow?: string
-  onClose: () => void
-  children: ReactNode
-  wide?: boolean
-}) {
-  if (!open) return null
-  return (
-    <div className="overlay" onClick={onClose} role="presentation">
-      <div
-        className={`modal${wide ? ' modal--wide' : ''}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header className="modal__head">
-          <div>
-            {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
-            <h2 className="modal__title">{title}</h2>
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </header>
-        <div className="modal__body">{children}</div>
-      </div>
-    </div>
-  )
+export function LiveDot({ state }: { state: 'live' | 'offline' | 'idle' }) {
+  const cls = state === 'live' ? 'dot dot--live' : state === 'offline' ? 'dot dot--dead' : 'dot'
+  return <i className={cls} aria-hidden="true" />
 }
 
-export function Spinner() {
-  return <span className="spinner" aria-hidden="true" />
-}
-
-export function Empty({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="empty">
-      <p className="empty__title">{title}</p>
-      <p className="empty__body">{body}</p>
-    </div>
-  )
+export function Dash({ children }: { children?: ReactNode }) {
+  return <span className="muted">{children ?? '—'}</span>
 }

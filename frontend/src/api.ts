@@ -1,6 +1,8 @@
 import { createClient } from 'genlayer-js'
 import { localnet, studionet, testnetAsimov, testnetBradbury } from 'genlayer-js/chains'
 import type { Address } from 'viem'
+import type { Book, Buyer, Config, Invoice, Receipt, Stats } from './types'
+export { shortAddr } from './format'
 
 type Eip1193 = {
   request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>
@@ -19,7 +21,7 @@ export const NETWORK_NAME = (import.meta.env.VITE_NETWORK ?? 'studionet') as Net
 export const CHAIN = NETWORKS[NETWORK_NAME] ?? studionet
 export const CONTRACT = (import.meta.env.VITE_CONTRACT_ADDRESS ?? '').trim()
 export const IS_CONFIGURED = /^0x[0-9a-fA-F]{40}$/.test(CONTRACT)
-export const DEMO_MODE = import.meta.env.VITE_DEMO === '1' || !IS_CONFIGURED
+export const EXPLORER = 'https://explorer-studio.genlayer.com'
 
 const readClient = createClient({ chain: CHAIN })
 
@@ -32,7 +34,7 @@ export function walletClient(account: string, provider: Eip1193) {
 }
 
 // Studio's public RPC allows a small number of non-eth_* calls per minute.
-const MAX_READS = 3
+const MAX_READS = 2
 let activeReads = 0
 const waiters: Array<() => void> = []
 
@@ -50,6 +52,7 @@ async function withReadSlot<T>(task: () => Promise<T>): Promise<T> {
 }
 
 export async function read<T>(functionName: string, args: unknown[] = []): Promise<T> {
+  if (!IS_CONFIGURED) throw new Error('Contract address is not configured.')
   return withReadSlot(async () => {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -60,16 +63,35 @@ export async function read<T>(functionName: string, args: unknown[] = []): Promi
         })) as T
       } catch (err) {
         const message = String((err as Error)?.message ?? err)
-        const transient = /Failed to fetch|rate limit|429|timed out|unknown RPC/i.test(message)
+        const transient = /Failed to fetch|rate limit|429|timed out|unknown RPC|socket/i.test(message)
         if (attempt >= 3 || !transient) {
-          if (transient) throw new Error('Studio RPC is throttling reads. Wait a moment, then retry.')
+          if (transient) throw new Error('Studionet is throttling reads. Wait a moment, then retry.')
           throw err
         }
-        await new Promise((resolve) => setTimeout(resolve, 2_000 * (attempt + 1)))
+        await new Promise((resolve) => setTimeout(resolve, 1_600 * (attempt + 1)))
       }
     }
   })
 }
+
+export async function loadBook(): Promise<Book> {
+  const [config, stats, buyers, invoices] = await Promise.all([
+    read<Config>('get_config'),
+    read<Stats>('get_stats'),
+    read<Buyer[]>('get_buyers', [100, 0]),
+    read<Invoice[]>('get_invoices', ['ALL', 100, 0]),
+  ])
+  return { config, stats, buyers, invoices }
+}
+
+export const previewQuote = (grade: string, tenorDays: number) =>
+  read<{ grade: string; tenor_days: number; discount_bps: number; advance_bps: number; limit: number }>(
+    'preview_quote',
+    [grade, tenorDays],
+  )
+
+export const settlementReceipt = (invoiceId: string) =>
+  read<Receipt>('settlement_receipt', [invoiceId])
 
 export async function connectWallet(): Promise<string> {
   if (!window.ethereum) {
@@ -79,6 +101,16 @@ export async function connectWallet(): Promise<string> {
   if (!accounts?.length) throw new Error('The wallet returned no account.')
   await ensureChain()
   return accounts[0]
+}
+
+export async function silentAccount(): Promise<string> {
+  if (!window.ethereum) return ''
+  try {
+    const accounts = (await window.ethereum.request({ method: 'eth_accounts' })) as string[]
+    return accounts?.[0] ?? ''
+  } catch {
+    return ''
+  }
 }
 
 async function ensureChain() {
@@ -108,8 +140,7 @@ async function ensureChain() {
         ],
       })
     } catch {
-      // StudioNet is gasless; the wallet may refuse to add it. Writes still work
-      // through the provider if the user already has it configured.
+      // StudioNet is gasless; the wallet may refuse to add it.
     }
   }
 }
@@ -199,3 +230,5 @@ export async function send(
     ok: status === 'FINALIZED' && execution !== 'ERROR',
   }
 }
+
+export const txUrl = (hash: string) => `${EXPLORER}/tx/${hash}`

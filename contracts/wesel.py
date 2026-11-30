@@ -238,9 +238,9 @@ class Wesel(gl.Contract):
 
     def __init__(self, pool_address: str, base_rpc: str, usdc_address: str):
         self.owner = gl.message.sender_address
-        self.pool_address = pool_address.strip()
-        self.base_rpc = base_rpc.strip()
-        self.usdc_address = usdc_address.strip()
+        self.pool_address = _text(pool_address)
+        self.base_rpc = _text(base_rpc)
+        self.usdc_address = _text(usdc_address)
         self.relayer = self.owner.as_hex.lower()
         self.paused = False
 
@@ -915,6 +915,8 @@ class Wesel(gl.Contract):
             "min_invoice": self._cfg("min_invoice"),
             "max_invoice": self._cfg("max_invoice"),
             "max_tenor_days": self._cfg("max_tenor_days"),
+            "min_tenor_days": MIN_TENOR_DAYS,
+            "max_discount_bps": MAX_DISCOUNT_BPS,
             "grace_days": self._cfg("grace_days"),
             "max_supplier_open": self._cfg("max_supplier_open"),
             "grade_limits": {k: GRADE_LIMITS[k] for k in ("A", "B", "C", "D")},
@@ -1078,6 +1080,22 @@ class Wesel(gl.Contract):
 # ---------------------------------------------------------------------------
 def _now() -> int:
     return int(datetime.now(timezone.utc).timestamp())
+
+
+def _text(value) -> str:
+    """Constructor args can arrive as a Python str or as a decoded Address."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (bytes, bytearray)):
+        return "0x" + bytes(value).hex()
+    if isinstance(value, int) and not isinstance(value, bool):
+        return "0x" + format(value, "040x")
+    as_hex = getattr(value, "as_hex", None)
+    if as_hex is not None:
+        if isinstance(as_hex, (bytes, bytearray)):
+            return "0x" + bytes(as_hex).hex()
+        return str(as_hex).strip()
+    return str(value).strip()
 
 
 def _clip(text: str, limit: int) -> str:

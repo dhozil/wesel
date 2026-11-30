@@ -2,23 +2,21 @@ import type { Grade, Status } from './types'
 
 export const USDC_DECIMALS = 6
 
-export function usdc(value: number | string | undefined | null, opts: { compact?: boolean } = {}) {
+export function usdc(value: number | string | undefined | null, opts: { compact?: boolean; digits?: number } = {}) {
   const raw = Number(value ?? 0) / 10 ** USDC_DECIMALS
   if (!Number.isFinite(raw)) return '—'
   if (opts.compact && Math.abs(raw) >= 1000) {
-    return new Intl.NumberFormat('en-US', {
-      notation: 'compact',
-      maximumFractionDigits: 1,
-    }).format(raw)
+    return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(raw)
   }
+  const digits = opts.digits ?? (raw > 0 && raw < 1000 ? 2 : 0)
   return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: raw > 0 && raw < 1000 ? 2 : 0,
-    maximumFractionDigits: raw < 1 ? 4 : 2,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: raw < 1 ? 4 : digits,
   }).format(raw)
 }
 
-export function pct(bps: number | undefined) {
-  return `${((bps ?? 0) / 100).toFixed(2)}%`
+export function pct(bps: number | undefined, digits = 2) {
+  return `${((bps ?? 0) / 100).toFixed(digits)}%`
 }
 
 export function shortAddr(value?: string) {
@@ -39,6 +37,11 @@ export function daysBetween(fromUnix: number, toUnix: number) {
   return Math.max(0, Math.round((toUnix - fromUnix) / 86_400))
 }
 
+export function daysLeft(unix?: number) {
+  if (!unix) return null
+  return Math.ceil((unix * 1000 - Date.now()) / 86_400_000)
+}
+
 export function gradeLabel(grade: Grade | '' | undefined) {
   return grade ? `Grade ${grade}` : 'Ungraded'
 }
@@ -54,6 +57,10 @@ export function statusLabel(status: Status) {
     DEFAULTED: 'Written off',
   }
   return map[status] ?? status
+}
+
+export function serial(n: number | string, width = 4) {
+  return String(n).padStart(width, '0')
 }
 
 export function download(name: string, payload: unknown) {

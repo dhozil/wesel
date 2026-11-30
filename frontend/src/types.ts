@@ -1,12 +1,5 @@
 export type Grade = 'A' | 'B' | 'C' | 'D'
-export type Status =
-  | 'DRAFT'
-  | 'APPROVED'
-  | 'DECLINED'
-  | 'FUNDED'
-  | 'LATE'
-  | 'REPAID'
-  | 'DEFAULTED'
+export type Status = 'DRAFT' | 'APPROVED' | 'DECLINED' | 'FUNDED' | 'LATE' | 'REPAID' | 'DEFAULTED'
 
 export interface Buyer {
   buyer_id: string
@@ -99,6 +92,8 @@ export interface Config {
   min_invoice: number
   max_invoice: number
   max_tenor_days: number
+  min_tenor_days: number
+  max_discount_bps: number
   grace_days: number
   max_supplier_open: number
   grade_limits: Record<Grade, number>
@@ -127,9 +122,17 @@ export interface Receipt {
   face_amount: number
   advance_amount: number
   discount_bps: number
+  tenor_days: number
   due_at: number
   loss_amount: number
   nonce: number
   evidence_flags: string
   status: Status
+}
+
+export interface Book {
+  config: Config
+  stats: Stats
+  buyers: Buyer[]
+  invoices: Invoice[]
 }

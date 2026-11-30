@@ -10,8 +10,8 @@ only you can supply, in the order they block progress.
 | 1 | An RPC URL you control for Base Sepolia | `record_repayment` reads receipts from it; a public endpoint can rate-limit or lie | `https://sepolia.base.org` |
 | 2 | A funded deployer key | deploys `WeselPool` and `MockUSDC` (or uses Circle's test USDC) | none, you must provide |
 | 3 | An attestor address + how its key is held | signs Funding and Loss receipts | none, you must provide |
-| 4 | A GenLayer account with Studionet funds | deploys `wesel.py` | none, you must provide |
-| 5 | At least one real buyer to demo | the whole product is the underwriting round | the preview data in `frontend/src/demo.ts` |
+| 4 | A GenLayer account with Studionet funds | deploys `wesel.py` | provided: `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
+| 5 | At least one real buyer to demo | the whole product is the underwriting round | none — the book is deployed and empty; the desk shows that honestly |
 
 ## To make the credit opinion credible (weeks)
 
@@ -66,5 +66,5 @@ only you can supply, in the order they block progress.
 4. **No tests for `attest.mjs` itself.** The digest was verified against Solidity by hand and
    with a scratch vector; a committed test that runs the script against `vm.sign` output
    would be better.
-5. **The demo buyer names are fictional.** Replace them with real DAOs before showing this to
-   anyone who might recognize the names.
+5. **The book has no buyers yet.** The first listing must come from a real DAO with a public
+   treasury page, and its wallet has to confirm the listing before any bill can be drawn.

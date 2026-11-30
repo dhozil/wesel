@@ -88,6 +88,12 @@ wesel/
   script/Deploy.s.sol      Base Sepolia + local deploy script
   scripts/attest.mjs       reads settlement_receipt, signs EIP-712, optionally submits
   frontend/                React + Vite desk (market, buyers, pool)
+    src/landing.tsx        editorial landing: live tape, parties, mechanism, vault
+    src/how.tsx            the full mechanism, pricing table, settlement and failure modes
+    src/desk.tsx           market / obligors / liquidity, sheets for every write
+    src/hero.tsx           Three.js engraved USDC coin, pointer parallax, reduced-motion still
+    src/styles.css         intaglio design system (paper, ink, brass, stamp red)
+    scripts/deploy-genlayer.mjs  deploys the IC with explicit fee allocations
   docs/                    architecture, underwriting, settlement, security
 ```
 
@@ -130,22 +136,58 @@ forge script script/Deploy.s.sol --rpc-url https://sepolia.base.org --broadcast
 
 ### 5. Deploy the Intelligent Contract
 
+The CLI's default fee fields can revert on Studionet (`FeeValueMustBeNonZero`). The bundled
+deploy script asks the RPC for an estimate and passes the distribution, allocations, and
+`feeValue` explicitly:
+
 ```bash
-genlayer deploy --contract contracts/wesel.py \
-  --args <pool_address> https://sepolia.base.org 0x036CbD53842c5426634e7929541eC2318f3dCF7e
+cd frontend
+npm install
+$env:GENLAYER_KEY='0x…'                       # funded Studionet key
+node scripts/deploy-genlayer.mjs \
+  --pool 0x0000000000000000000000000000000000000000 \
+  --rpc https://sepolia.base.org \
+  --usdc 0x036CbD53842c5426634e7929541eC2318f3dCF7e
 ```
+
+It prints the contract address and the transaction hash. The same values can be passed to
+`genlayer deploy --contract contracts/wesel.py --args …` if the CLI accepts the fee flags
+in your version.
 
 ### 6. Run the desk
 
 ```bash
 cd frontend
 npm install
-cp .env.example .env      # then set VITE_CONTRACT_ADDRESS, VITE_POOL_ADDRESS
+cp .env.example .env      # set VITE_CONTRACT_ADDRESS and, when live, VITE_POOL_ADDRESS
 npm run dev               # http://localhost:5174   (PowerShell: Copy-Item .env.example .env)
 ```
 
-Without a contract address the UI runs on preview data, so the design can be reviewed
-before anything is deployed.
+The frontend has **no demo mode and no fixtures**. Every number, buyer, invoice, grade and
+configuration limit is read from `get_config`, `get_stats`, `get_buyers` and `get_invoices`;
+when the book is empty the pages show designed empty states, and when the RPC is down they
+say so instead of inventing data. Reads are throttled to three concurrent calls and retried
+once on a transient RPC error.
+
+## Live deployment (Studionet)
+
+| Item | Value |
+| --- | --- |
+| Contract | [`0x0a911F5D9D25909eB3DB1320e4871D8079c2a9BB`](https://explorer-studio.genlayer.com/address/0x0a911F5D9D25909eB3DB1320e4871D8079c2a9BB) |
+| Deploy tx | `0x6f59bf6f724fbfd4222e18d5e8ae7f7a9e8b2884001c3c05726dfd16da5cf216` (ACCEPTED) |
+| Owner / deployer | `0x3958A649b41cd7C8561F4233cC0F5b0469Bc98E0` |
+| Relayer | same account |
+| Pool | `0x0000…0000` — the Base Sepolia vault is not deployed yet |
+| USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Base RPC | `https://sepolia.base.org` |
+
+The credit book is live and empty. `get_config`, `get_stats` and `get_buyers` answer with the
+expected owner, relayer and zero counters. The desk therefore shows empty states rather than
+fake paper; the liquidity tab explains that no vault exists and refuses to offer a deposit.
+
+To go end-to-end, deploy `WeselPool` with `script/Deploy.s.sol` on Base Sepolia (the deployer
+needs testnet ETH), put its address in `VITE_POOL_ADDRESS`, and call `set_pool` on the
+Intelligent Contract as the owner. Only then can `record_funding` verify a USDC advance.
 
 ## Parameters
 
@@ -208,8 +250,27 @@ about 11% annualised on capital actually at work.
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model, invariants, production checklist |
 | [information_needed.md](information_needed.md) | What a real deployment still needs |
 
+## Frontend
+
+Routes are hash-based so the build works on any static host:
+
+| Route | Page |
+| --- | --- |
+| `#/` | Landing: 3D engraved USDC coin, live book tape, the three parties, the four movements, the dark consensus band, CTA |
+| `#/how` | Mechanism: two-ledger flow figure, live grade table and pricing, method sequence, settlement vs write-off, specimen loss receipt, trust boundaries |
+| `#/desk` | Market: book stats, filterable receivables, invoice sheet, underwrite / fund / adjudicate actions |
+| `#/desk/buyers` | Obligors: registration, wallet confirmation, verification, suspension |
+| `#/desk/pool` | Liquidity: live Base reads, ERC-4626-style deposit and withdraw, or a clear unconfigured-vault state |
+
+The visual system is a banknote: warm paper, intaglio ink, brass rules, stamp red, Bodoni Moda
+display type, Instrument Sans text, JetBrains Mono for evidence and addresses, procedural
+guilloche rosettes, engraved hairline rules. Motion is CSS-only except for the Three.js coin
+(canvas textures, pointer parallax, pause when hidden, a static frame under
+`prefers-reduced-motion`). Fonts are bundled from `@fontsource`, not fetched at runtime.
+
 ## Status
 
-Contracts and tests are complete and green (27 Python, 21 Foundry). The frontend builds and
-runs against preview data or a deployed contract. Nothing here is audited. Do not point real
-money at it.
+Contracts and tests are complete and green (27 Python, 21 Foundry). The Intelligent Contract
+is deployed on Studionet; the frontend builds cleanly and reads that deployment directly. The
+Base pool is not deployed because the deployer has no Base Sepolia ETH. Nothing here is
+audited. Do not point real money at it.

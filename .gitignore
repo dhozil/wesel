@@ -18,6 +18,10 @@ dist/
 .env.local
 *.signed.json
 
+# Local
+.shots/
+*.tsbuildinfo
+
 # OS
 .DS_Store
 Thumbs.db
