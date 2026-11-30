@@ -70,7 +70,9 @@ export async function readPool(account?: string): Promise<PoolSnapshot> {
       allowance: ZERO,
     }
   }
-  const owner = (account ?? '0x0000000000000000000000000000000000000000') as Address
+  const owner = (
+    account && /^0x[0-9a-fA-F]{40}$/.test(account) ? account : '0x0000000000000000000000000000000000000000'
+  ) as Address
   const [assets, book, face, idle, supply, price, paused, shares, usdc, allowance] =
     await Promise.all([
       publicClient.readContract({ address: POOL, abi: poolAbi, functionName: 'totalAssets' }),
