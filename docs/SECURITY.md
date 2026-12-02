@@ -12,7 +12,7 @@ what has been considered, not as a guarantee.
 | Attestor key | signing receipts | choosing amounts, replaying | liveness; safety held by pool checks |
 | Relayer | submitting mirrors | amounts, funding | advance recomputed; funding tx re-read from Base |
 | Base RPC | returning receipts | everything else | funding/repayment stalled until RPC recovers |
-| Owner | pausing, config | moving funds | can stop business, cannot steal |
+| Owner | pausing, config, buyer listing and controller | moving funds | can stop business or mislabel a listing, cannot steal |
 | USDC | standard ERC-20 | - | standard token risk |
 
 ## Threats and mitigations
@@ -45,18 +45,24 @@ rebinding defense; DNS-level egress filtering belongs in the runner, not the con
 
 `record_funding` takes only an invoice id and a transaction hash. It recomputes
 `face * (10_000 - discount) / 10_000` from stored state, re-checks remaining capacity, then
-re-reads the Base receipt and requires a successful USDC `Transfer` from the pool to the
-invoice's supplier of at least that advance. The hash is no longer informational: a relayer
-that submits a transfer to itself, a failed transaction, or a short payment is rejected
-before any state changes. A second funding of the same invoice is rejected by the
-`APPROVED → FUNDED` transition.
+re-reads the Base receipt and requires **exactly one** pool `Funded` event for this invoice,
+buyer, supplier, face, advance, and due date, plus a USDC transfer from the pool to the
+supplier of at least the advance. A relayer that submits a transfer to itself, a failed
+transaction, a short payment, or another invoice's funding is rejected before any state
+changes. A second funding of the same invoice is rejected by the `APPROVED → FUNDED`
+transition and by the global `used_tx_hashes` map. The desk also refuses to call
+`record_funding` without a 64-hex Base hash.
 
 ### 5. Forged or replayed settlement
 
 - Funding: `usedReceipt[invoiceKey]` and `positions[invoiceKey].status != None` make a second
   funding impossible; the EIP-712 digest covers invoice, buyer, supplier, face, advance, due
-  date, nonce, and evidence hash. Changing any field invalidates the signature; the Foundry
-  suite tests tampering, wrong signer, replayed receipt, and a face/advance mismatch.
+  date, nonce, evidence hash, and acceptance hash. Changing any field invalidates the
+  signature; the Foundry suite tests tampering, wrong signer, replayed receipt, and a
+  face/advance mismatch.
+- Buyer acceptance: funding additionally requires the buyer-signed `BuyerAcceptance` and
+  compares every field with the funding receipt. The attestor verifies that buyer signature
+  against `buyer_wallet` before signing. A buyer registration alone is not acceptance.
 - Loss: `usedLoss[invoiceKey]` plus `lossAmount ≤ advance` plus `now ≥ dueAt + gracePeriod`.
   An attestor cannot write off a healthy position early, and cannot write off more than the
   pool paid.
@@ -65,14 +71,18 @@ before any state changes. A second funding of the same invoice is rejected by th
 
 ### 6. A lying RPC invents a repayment
 
-The contract sums USDC `Transfer` logs where the emitting contract is the configured USDC,
-the topic is `Transfer`, and the recipient is the pool. An RPC that fabricates this must
-fabricate a log inside a receipt for a transaction hash the caller chose — and the caller is
-whoever wants the invoice marked paid, so the attack is "collude with the RPC to mark your own
-debt settled". The pool would still hold no USDC, so LPs are unharmed in assets; the loss is
-accounting truth. Production should require agreement between two independent RPCs (see
-below). `strict_eq` is used because a finalized receipt is immutable, so all honest nodes
-must see identical bytes.
+The contract requires a `Repaid` event from the configured pool with
+`topics[1] == keccak256(invoice_id)`, exactly one such event, event amount at least face, and
+USDC transfers into the pool totalling at least face. A bare ERC-20 transfer cannot close an
+invoice because it does not name the receivable. If the payer is not the listed buyer wallet,
+the receivable closes but the buyer earns no repayment count or grade improvement
+(`buyer_paid = false`), so a supplier cannot buy its buyer a clean record.
+
+An RPC that fabricates a receipt can still fake a settlement, because the contract trusts one
+RPC's response. The attack is "collude with the RPC to mark your own debt settled"; the pool
+would hold no USDC, so LPs lose accounting truth, not assets. Production should require
+agreement between two independent RPCs (see below). `strict_eq` is used because a finalized
+receipt is immutable, so all honest nodes must see identical bytes.
 
 ### 7. Duplicate financing
 
@@ -124,17 +134,20 @@ permanently dead URL burns one attempt, which is a deliberate trade against grie
 | Grade D, two defaults, no capacity decline before any fetch | `test_wesel.py` |
 | Wallet not listed caps at C, one default caps at C, >50% utilisation caps at B | `test_wesel.py` |
 | Validator rejects a leader with a different grade, wallet flag or evidence set | `test_wesel.py` |
-| Funding requires the pool→supplier advance; short or failed transfers rejected | `test_wesel.py` |
-| Repayment below face, wrong recipient, failed tx rejected | `test_wesel.py` |
+| Funding requires buyer acceptance, one matching `Funded` event and the pool→supplier advance | `test_wesel.py` |
+| Reused/malformed funding hash rejected | `test_wesel.py` |
+| Repayment requires one matching `Repaid` event, face amount, and received USDC | `test_wesel.py` |
+| Reused repayment hash rejected; third-party payer earns no reputation | `test_wesel.py` |
 | A receivable is written off after the 180-day workout window | `test_wesel.py` |
-| Manual repayment is owner-only and stamped | `test_wesel.py` |
+| Manual repayment is owner-only, unique, stamped, and reputation-neutral | `test_wesel.py` |
 | Default is gated by grace, then cooldown | `test_wesel.py` |
 
 Run them:
 
 ```bash
-cd wesel && python -m pytest tests -x -q     # 35
-forge test                                   # 21
+cd wesel && .\.venv-test\Scripts\python.exe -m pytest tests -x -q   # 52
+forge test                                                        # 28
+cd scripts && npm test                                            # 15
 ```
 
 ## Accepted risks
@@ -149,20 +162,23 @@ forge test                                   # 21
   has no self-service path to market a position, by design.
 - **Single RPC for funding and repayment proofs.** Documented above; the fix is two-RPC
   agreement.
-- **Permissionless repayment can manufacture a credit record.** `WeselPool.repay` accepts any
-  payer, and `record_repayment` counts any USDC inflow into the pool. The latest independent
-  cycle is a genuine buyer payment: the buyer's own wallet sent 10 USDC to the pool. But the
-  entry point remains permissionless, and an earlier integration cycle did use recycled LP
-  capital; that buyer's counters still moved to `repaid=1` and `grade_source=REPAYMENT`. A
-  supplier can therefore still buy its own buyer a clean record. Separate `settled` from
-  `buyer_paid`, persist the payer, and only move reputation when the payer is the listed buyer
-  (or carries a buyer-signed authorization).
-- **Owner manual settlement can flatter a credit file.** `record_repayment_manual` closes an
-  invoice without a transfer proof and, like any repayment, can promote the buyer's grade. It
-  is owner-only and permanently stamped `MANUAL`, but the owner is trusted not to use it to
-  manufacture a repayment history. Production should make manual closure reputation-neutral
-  (close the book, do not count it as a repayment) or remove the path once RPC redundancy
-  exists.
+- **Permissionless repayment is accounting-only for third parties.** `WeselPool.repay` accepts
+  any payer, and a third party can settle an invoice. The contract now records
+  `buyer_paid = false` and does not increment the buyer's repayment count or grade unless the
+  `Repaid` event's payer is the listed buyer wallet. The receivable still closes, which is
+  correct: the debt was paid.
+- **Owner-appointed controller on a contract wallet.** The owner can set the EOA `controller`
+  for a contract-wallet buyer, and that EOA may then `confirm_buyer` / `accept_invoice` for the
+  wallet without the wallet's cooperation. This is consistent with the owner already curating
+  listings and verification, and it cannot move money: the pool releases funds only for the
+  wallet's own EIP-1271 witness with `msg.sender == buyer`. The residual risk is a receivable
+  ledger that claims an acceptance the buyer did not intend; the capital ledger stays
+  cryptographic. Owner-signed controller changes bump `buyer_controllers` and are visible in
+  `get_buyer`.
+- **Owner manual settlement is reputation-neutral.** `record_repayment_manual` closes an
+  invoice without a transfer proof, is permanently stamped `MANUAL`, uses the unique-hash
+  set, and does not credit the buyer's repayment count, the buyer's grade, or the supplier's
+  repayment count.
 
 ## Production checklist
 

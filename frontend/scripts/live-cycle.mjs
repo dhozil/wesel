@@ -2,9 +2,10 @@
 /**
  * One complete Wesel cycle with three distinct signers.
  *
- * owner  registers the buyer, funds the pool and mirrors funding
+ * owner  registers the buyer, funds the pool, attests and mirrors funding
  * seller creates and underwrites the invoice
- * buyer  self-confirms, pays USDC on Base and records the repayment
+ * buyer  self-confirms and accepts the invoice, signs the EIP-712
+ *        acceptance, pays USDC on Base and records the repayment
  *
  * Every GenLayer write is fee-estimated for that exact method and signer with
  * estimateTransactionFeesForWrite(), then passed as
@@ -13,6 +14,10 @@
  *
  * Usage:
  *   OWNER_KEY=0x... SELLER_KEY=0x... BUYER_KEY=0x... node scripts/live-cycle.mjs
+ *
+ * Required: WESEL_CONTRACT and POOL_ADDRESS, because both addresses are
+ * chain-specific and hardcoding one turns a redeploy into a silent replay
+ * against the wrong book or pool.
  *
  * Optional: AMOUNT_USDC (default 10), TENOR_DAYS (default 7), BASE_RPC,
  * BUYER_ID / INVOICE_ID (resume an existing row), EVIDENCE_URL (default
@@ -30,14 +35,27 @@ import {
   keccak256,
   parseAbi,
   parseUnits,
-  toBytes,
+  toHex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { baseSepolia } from 'viem/chains'
+import {
+  FINAL,
+  POOL_ABI as ATTEST_POOL_ABI,
+  TYPES,
+  assertDecisionFinal,
+  assertFinalFunding,
+  domainFor,
+  readFinalReceipt,
+  signFunding,
+} from '../../scripts/attest.mjs'
 import { writeFees } from './write-fees.mjs'
 
-const BOOK = '0x249eB0Eb4231321b614a35ED797a44dd4eF72001'
-const POOL = '0xaac665b2410ce6ed760c5c1b7a236e590a5021dc'
+const BOOK = (process.env.WESEL_CONTRACT ?? '').trim()
+const POOL = (process.env.POOL_ADDRESS ?? '').trim()
+if (!/^0x[0-9a-fA-F]{40}$/.test(BOOK) || !/^0x[0-9a-fA-F]{40}$/.test(POOL)) {
+  throw new Error('WESEL_CONTRACT and POOL_ADDRESS must be set to deployed addresses')
+}
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
 const BASE_RPC = process.env.BASE_RPC ?? 'https://sepolia.base.org'
 const AMOUNT = parseUnits(process.env.AMOUNT_USDC ?? '10', 6)
@@ -50,27 +68,16 @@ const ERC20_ABI = parseAbi([
   'function approve(address spender, uint256 amount) returns (bool)',
 ])
 
-const POOL_ABI = parseAbi([
-  'struct FundingReceipt { bytes32 invoiceKey; bytes32 buyerKey; address supplier; uint256 faceAmount; uint256 advanceAmount; uint256 dueAt; uint256 nonce; bytes32 evidenceHash; }',
-  'function fund(FundingReceipt receipt, bytes signature) returns (bool)',
-  'function repay(bytes32 invoiceKey, uint256 amount) returns (uint256)',
-  'function totalAssets() view returns (uint256)',
-  'function totalSupply() view returns (uint256)',
-  'function idleLiquidity() view returns (uint256)',
-])
-
-const TYPES = {
-  Funding: [
-    { name: 'invoiceKey', type: 'bytes32' },
-    { name: 'buyerKey', type: 'bytes32' },
-    { name: 'supplier', type: 'address' },
-    { name: 'faceAmount', type: 'uint256' },
-    { name: 'advanceAmount', type: 'uint256' },
-    { name: 'dueAt', type: 'uint256' },
-    { name: 'nonce', type: 'uint256' },
-    { name: 'evidenceHash', type: 'bytes32' },
-  ],
-}
+const POOL_ABI = [
+  ...ATTEST_POOL_ABI,
+  ...parseAbi([
+    'function repay(bytes32 invoiceKey, uint256 amount) returns (uint256)',
+    'function totalAssets() view returns (uint256)',
+    'function totalSupply() view returns (uint256)',
+    'function idleLiquidity() view returns (uint256)',
+  ]),
+]
+const DOMAIN = domainFor(POOL, baseSepolia.id)
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const terminal = new Set(['FINALIZED', 'UNDETERMINED', 'CANCELED', 'VALIDATORS_TIMEOUT', 'LEADER_TIMEOUT'])
@@ -94,6 +101,7 @@ const buyerBase = createWalletClient({ account: buyerAccount, chain: baseSepolia
 const stamp = Date.now().toString(36)
 const existingBuyerId = (process.env.BUYER_ID ?? '').trim()
 const existingInvoiceId = (process.env.INVOICE_ID ?? '').trim()
+const resumeRepay = process.env.REPAY_ONLY === '1'
 const buyerId = existingBuyerId || `live-buyer-${stamp}`
 const invoiceId = existingInvoiceId || `live-inv-${stamp}`
 const EVIDENCE_URL = (process.env.EVIDENCE_URL ?? 'https://example.com').trim()
@@ -168,7 +176,7 @@ async function write(label, client, account, functionName, args) {
 
 async function readBook(functionName, args = []) {
   return rpcRetry(
-    () => owner.readContract({ address: BOOK, functionName, args }),
+    () => owner.readContract({ address: BOOK, functionName, args, transactionHashVariant: FINAL }),
     `read ${functionName}`,
   )
 }
@@ -233,6 +241,7 @@ try {
   }
 
   let invoice
+  let underwriteTx = (process.env.DECISION_TX ?? '').trim()
   if (existingInvoiceId) {
     invoice = await readBook('get_invoice', [invoiceId])
     if (invoice.supplier.toLowerCase() !== sellerAccount.address.toLowerCase()) {
@@ -241,12 +250,16 @@ try {
     if (invoice.buyer_id !== buyerId) throw new Error(`invoice ${invoiceId} belongs to ${invoice.buyer_id}`)
     console.log(`  using existing invoice ${invoiceId} (${invoice.status}, attempts ${invoice.attempts})`)
     if (invoice.status === 'DRAFT' || invoice.status === 'DECLINED') {
-      await write('underwrite (seller wallet)', seller, sellerAccount, 'underwrite', [invoiceId])
+      underwriteTx = await write('underwrite (seller wallet)', seller, sellerAccount, 'underwrite', [invoiceId])
       invoice = await readBook('get_invoice', [invoiceId])
     }
+    if (!underwriteTx) throw new Error('resuming an approved invoice requires DECISION_TX for its final underwrite')
   } else {
-    await write('set_config min_invoice', owner, ownerAccount, 'set_config', ['min_invoice', AMOUNT])
-    floorRaised = true
+    const config = await readBook('get_config')
+    if (BigInt(config.min_invoice) > AMOUNT) {
+      await write('set_config min_invoice', owner, ownerAccount, 'set_config', ['min_invoice', AMOUNT])
+      floorRaised = true
+    }
 
     if (!existingBuyerId) {
       await write('register_buyer', owner, ownerAccount, 'register_buyer', [
@@ -271,60 +284,91 @@ try {
       delivery,
     ])
 
-    await write('underwrite (seller wallet)', seller, sellerAccount, 'underwrite', [invoiceId])
+    underwriteTx = await write('underwrite (seller wallet)', seller, sellerAccount, 'underwrite', [invoiceId])
     invoice = await readBook('get_invoice', [invoiceId])
   }
 
-  console.log('  underwriting', JSON.stringify({
-    status: invoice.status,
-    grade: invoice.grade,
-    advance: invoice.advance_amount,
-    discount_bps: invoice.discount_bps,
-    flags: invoice.risk_flags,
-  }, replacer))
-  if (invoice.status !== 'APPROVED') {
-    throw new Error(`invoice is ${invoice.status}, expected APPROVED before funding: ${invoice.declined_reason}`)
+  let face
+  let advance
+  let fundHash = String(invoice.funding_tx ?? '')
+
+  if (resumeRepay) {
+    if (invoice.status !== 'FUNDED' && invoice.status !== 'LATE') {
+      throw new Error(`REPAY_ONLY needs a funded invoice, got ${invoice.status}`)
+    }
+    if (!fundHash) throw new Error('REPAY_ONLY needs the invoice funding_tx')
+    face = BigInt(invoice.amount)
+    advance = BigInt(invoice.advance_amount)
+    console.log(`  resuming funded invoice ${invoiceId} (${invoice.status}), funding ${fundHash}`)
+  } else {
+    console.log('  underwriting', JSON.stringify({
+      status: invoice.status,
+      grade: invoice.grade,
+      advance: invoice.advance_amount,
+      discount_bps: invoice.discount_bps,
+      flags: invoice.risk_flags,
+    }, replacer))
+    if (invoice.status !== 'APPROVED') {
+      throw new Error(`invoice is ${invoice.status}, expected APPROVED before funding: ${invoice.declined_reason}`)
+    }
+
+    if (!invoice.buyer_accepted_at) {
+      await write('accept_invoice (buyer wallet)', buyer, buyerAccount, 'accept_invoice', [invoiceId])
+      invoice = await readBook('get_invoice', [invoiceId])
+    }
+    if (invoice.status !== 'APPROVED' || !invoice.buyer_accepted_at) {
+      throw new Error(`buyer acceptance did not finalize: ${invoice.status}/accepted=${invoice.buyer_accepted_at}`)
+    }
+    console.log(`  buyer accepted at ${invoice.buyer_accepted_at} by ${invoice.buyer_accepted_by}`)
+
+    const attestInput = {
+      kind: 'FUND',
+      invoice_id: invoiceId,
+      buyer_id: buyerId,
+      supplier: sellerAccount.address,
+      genlayer_contract: BOOK,
+      decision_tx: underwriteTx,
+      pool: POOL,
+      chain_id: baseSepolia.id,
+    }
+    await assertDecisionFinal(owner, underwriteTx, BOOK)
+    const receipt = await readFinalReceipt(attestInput, owner)
+    const acceptance = assertFinalFunding(receipt, attestInput)
+    advance = BigInt(acceptance.advanceAmount)
+    face = BigInt(acceptance.faceAmount)
+    if (advance <= 0n || face <= advance) throw new Error('invalid settlement receipt')
+    if (idle < advance) throw new Error(`pool has ${formatUnits(idle, 6)} idle, advance is ${formatUnits(advance, 6)}`)
+
+    // The buyer signs the exact invoice, not a standing buyer registration.
+    // signFunding verifies this signature before the attestor signs.
+    const buyerSignature = await buyerAccount.signTypedData({
+      domain: DOMAIN,
+      types: TYPES,
+      primaryType: 'BuyerAcceptance',
+      message: acceptance,
+    })
+    const signed = await signFunding(ownerAccount, receipt, {
+      ...attestInput,
+      buyer_signature: buyerSignature,
+    }, DOMAIN)
+    console.log('  attestor verified buyer acceptance and signed funding')
+
+    console.log('\n== fund (owner LP, Base) ==')
+    fundHash = await ownerBase.writeContract({
+      address: POOL,
+      abi: POOL_ABI,
+      functionName: 'fund',
+      args: [signed.funding, signed.acceptance, signed.buyerSignature, signed.signature],
+    })
+    const fundReceipt = await waitBase(fundHash, 'fund')
+    const paid = transferTo(fundReceipt.logs, POOL, sellerAccount.address)
+    console.log(`  supplier received ${formatUnits(paid, 6)} USDC`)
+    if (paid < advance) throw new Error('funding transfer is below the advance')
+
+    await write('record_funding (owner relayer)', owner, ownerAccount, 'record_funding', [invoiceId, fundHash])
+    invoice = await readBook('get_invoice', [invoiceId])
+    if (invoice.status !== 'FUNDED') throw new Error(`invoice did not reach FUNDED: ${invoice.status}`)
   }
-
-  const receipt = await readBook('settlement_receipt', [invoiceId])
-  const advance = BigInt(receipt.advance_amount)
-  const face = BigInt(receipt.face_amount)
-  if (advance <= 0n || face <= advance) throw new Error('invalid settlement receipt')
-  if (idle < advance) throw new Error(`pool has ${formatUnits(idle, 6)} idle, advance is ${formatUnits(advance, 6)}`)
-
-  const dueAt = BigInt(Math.floor(Date.now() / 1000) + TENOR_DAYS * 86_400)
-  const fundingMessage = {
-    invoiceKey: keccak256(toBytes(invoiceId)),
-    buyerKey: keccak256(toBytes(buyerId)),
-    supplier: sellerAccount.address,
-    faceAmount: face,
-    advanceAmount: advance,
-    dueAt,
-    nonce: BigInt(receipt.nonce),
-    evidenceHash: keccak256(toBytes(`${receipt.schema}|${receipt.evidence_flags}`)),
-  }
-  const signature = await ownerAccount.signTypedData({
-    domain: { name: 'WeselPool', version: '1', chainId: baseSepolia.id, verifyingContract: POOL },
-    types: TYPES,
-    primaryType: 'Funding',
-    message: fundingMessage,
-  })
-
-  console.log('\n== fund (owner LP, Base) ==')
-  const fundHash = await ownerBase.writeContract({
-    address: POOL,
-    abi: POOL_ABI,
-    functionName: 'fund',
-    args: [fundingMessage, signature],
-  })
-  const fundReceipt = await waitBase(fundHash, 'fund')
-  const paid = transferTo(fundReceipt.logs, POOL, sellerAccount.address)
-  console.log(`  supplier received ${formatUnits(paid, 6)} USDC`)
-  if (paid < advance) throw new Error('funding transfer is below the advance')
-
-  await write('record_funding (owner relayer)', owner, ownerAccount, 'record_funding', [invoiceId, fundHash])
-  invoice = await readBook('get_invoice', [invoiceId])
-  if (invoice.status !== 'FUNDED') throw new Error(`invoice did not reach FUNDED: ${invoice.status}`)
 
   const allowance = await base.readContract({
     address: USDC,
@@ -348,7 +392,7 @@ try {
     address: POOL,
     abi: POOL_ABI,
     functionName: 'repay',
-    args: [fundingMessage.invoiceKey, face],
+    args: [keccak256(toHex(invoiceId)), face],
   })
   const repayReceipt = await waitBase(repayHash, 'repay')
   const received = transferTo(repayReceipt.logs, buyerAccount.address, POOL)

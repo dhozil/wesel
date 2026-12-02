@@ -3,9 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "attest": "node attest.mjs"
+    "attest": "node attest.mjs",
+    "test": "node --test attest.test.mjs"
   },
   "dependencies": {
+    "genlayer-js": "2.2.0",
     "viem": "^2.21.0"
   }
 }

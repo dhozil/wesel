@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // Replay the adversarial checks against an approved invoice on Studionet.
-// Usage: GENLAYER_KEY=0x... node scripts/live-adversarial.mjs <invoice_id> [buyer_id]
+// Usage: WESEL_CONTRACT=0x... GENLAYER_KEY=0x... node scripts/live-adversarial.mjs <invoice_id> [buyer_id]
 import { createClient } from 'genlayer-js'
 import { studionet } from 'genlayer-js/chains'
 import { privateKeyToAccount } from 'viem/accounts'
 
-const ADDRESS = '0x249eB0Eb4231321b614a35ED797a44dd4eF72001'
+const ADDRESS = (process.env.WESEL_CONTRACT ?? '').trim()
+if (!/^0x[0-9a-fA-F]{40}$/.test(ADDRESS)) {
+  console.error('WESEL_CONTRACT is missing or invalid')
+  process.exit(2)
+}
 const [invoiceId, buyerArg] = process.argv.slice(2)
 if (!invoiceId) {
   console.error('usage: node scripts/live-adversarial.mjs <invoice_id> [buyer_id]')
@@ -18,6 +22,9 @@ const client = createClient({ chain: studionet, account })
 const me = account.address.toLowerCase()
 const stamp = Date.now().toString(36)
 const terminal = new Set(['FINALIZED', 'UNDETERMINED', 'CANCELED', 'VALIDATORS_TIMEOUT', 'LEADER_TIMEOUT'])
+const STATUS = { 5: 'ACCEPTED', 6: 'UNDETERMINED', 7: 'FINALIZED', 8: 'CANCELED', 11: 'VALIDATORS_TIMEOUT', 12: 'LEADER_TIMEOUT' }
+const EXEC = { 1: 'FINISHED_WITH_RETURN', 2: 'FINISHED_WITH_ERROR', 3: 'TIMEOUT', 4: 'NONDET_DISAGREE', 5: 'DETERMINISTIC_VIOLATION' }
+const nameOf = (v, table) => (v === undefined || v === null ? '' : table[String(v)] ?? String(v))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const checks = []
 
@@ -39,14 +46,15 @@ async function wait(hash) {
   for (let i = 0; i < 120; i++) {
     await sleep(5000)
     try { tx = await client.getTransaction({ hash }) } catch { continue }
-    const status = tx?.statusName ?? String(tx?.status ?? 'PENDING')
+    const status = nameOf(tx?.statusName ?? tx?.status, STATUS)
     if (terminal.has(status)) break
   }
   const leader = tx?.consensus_data?.leader_receipt?.[0]
-  const status = tx?.statusName ?? String(tx?.status ?? 'PENDING')
-  const execution = leader?.execution_result ?? 'UNKNOWN'
+  const status = nameOf(tx?.statusName ?? tx?.status, STATUS)
+  const execution = nameOf(tx?.txExecutionResultName ?? tx?.txExecutionResult ?? leader?.execution_result, EXEC)
   const error = String(leader?.result?.payload ?? leader?.error ?? '')
-  return { hash, status, execution, error, ok: status === 'FINALIZED' && execution === 'SUCCESS' }
+  const executed = execution === 'SUCCESS' || execution === 'FINISHED_WITH_RETURN' || execution === '1'
+  return { hash, status, execution, error, ok: status === 'FINALIZED' && executed }
 }
 
 async function expectRevert(name, args, pattern) {

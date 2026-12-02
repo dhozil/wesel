@@ -26,6 +26,11 @@ face value. The discount is recognised only when the buyer pays, which means the
 share price cannot be inflated by signing a receipt.
 //////////////////////////////////////////////////////////////////////////////*/
 
+interface IERC1271 {
+    /// @notice EIP-1271: returns the magic value 0x1626ba7e for a valid signature.
+    function isValidSignature(bytes32 hash, bytes memory signature) external view returns (bytes4);
+}
+
 interface IERC20 {
     function balanceOf(address account) external view returns (uint256);
 
@@ -40,12 +45,38 @@ interface IERC20 {
 struct FundingReceipt {
     bytes32 invoiceKey; // keccak256(utf8(genlayer invoice_id))
     bytes32 buyerKey; // keccak256(utf8(genlayer buyer_id))
+    address buyer; // buyer wallet that accepted the invoice on GenLayer
     address supplier;
     uint256 faceAmount; // USDC base units the buyer owes
     uint256 advanceAmount; // USDC base units paid to the supplier today
     uint256 dueAt; // unix seconds
     uint256 nonce; // underwriting timestamp from the IC
     bytes32 evidenceHash; // keccak256 of grade/flags/rationale, informational
+    bytes32 acceptanceHash; // IC hash of the exact terms the buyer accepted
+}
+
+/// @notice The buyer's EIP-712 acceptance of one invoice and schedule.
+struct BuyerAcceptance {
+    bytes32 invoiceKey;
+    bytes32 buyerKey;
+    address buyer;
+    address supplier;
+    uint256 faceAmount;
+    uint256 advanceAmount;
+    uint256 dueAt;
+    bytes32 acceptanceHash;
+    uint256 notAfter; // EIP-1271 witness deadline; 0 for EOA buyers
+}
+
+/// @notice ERC-1271 response returned by a contract-wallet buyer that may accept
+/// this exact digest through this envelope. The envelope binds one digest to one
+/// invoice key and one wallet, so the response can never authorise another
+/// invoice, another pool, or another chain.
+struct BuyerWitness {
+    address wallet;
+    bytes32 invoiceKey;
+    bytes32 digest;
+    uint256 notAfter;
 }
 
 /// @notice Authorises a write-off after the IC adjudicated a default.
@@ -60,10 +91,18 @@ contract WeselPool {
     // Constants
     // ---------------------------------------------------------------------
     bytes32 private constant FUNDING_TYPEHASH = keccak256(
-        "Funding(bytes32 invoiceKey,bytes32 buyerKey,address supplier,uint256 faceAmount,uint256 advanceAmount,uint256 dueAt,uint256 nonce,bytes32 evidenceHash)"
+        "Funding(bytes32 invoiceKey,bytes32 buyerKey,address buyer,address supplier,uint256 faceAmount,uint256 advanceAmount,uint256 dueAt,uint256 nonce,bytes32 evidenceHash,bytes32 acceptanceHash)"
+    );
+    bytes32 private constant ACCEPTANCE_TYPEHASH = keccak256(
+        "BuyerAcceptance(bytes32 invoiceKey,bytes32 buyerKey,address buyer,address supplier,uint256 faceAmount,uint256 advanceAmount,uint256 dueAt,bytes32 acceptanceHash,uint256 notAfter)"
     );
     bytes32 private constant LOSS_TYPEHASH =
         keccak256("Loss(bytes32 invoiceKey,uint256 lossAmount,uint256 nonce)");
+    bytes32 private constant BUYER_WITNESS_TYPEHASH = keccak256(
+        "BuyerWitness(address wallet,bytes32 invoiceKey,bytes32 digest,uint256 notAfter)"
+    );
+    /// @dev EIP-1271 contract-wallet acceptance lifetime.
+    uint256 private constant MAX_WITNESS_LIFETIME = 1 days;
 
     uint256 private constant BPS = 10_000;
 
@@ -111,6 +150,11 @@ contract WeselPool {
     uint256 public totalBook; // sum of outstanding advance cost
     uint256 public totalFace; // sum of outstanding face values
 
+    /// @notice ERC-1271 buyer witnesses accepted by contract-wallet buyers. These
+    /// are not fundable here: a pool must be listed by the owner before it can
+    /// redeem them, so an unrelated pool cannot replay the same signature.
+    mapping(bytes32 => bool) public buyerWitnessRecorded;
+
     mapping(bytes32 => Position) public positions;
     mapping(bytes32 => uint256) public buyerExposure;
     mapping(bytes32 => bool) public usedReceipt;
@@ -133,6 +177,9 @@ contract WeselPool {
     event Repaid(bytes32 indexed invoiceKey, address indexed payer, uint256 amount, uint256 profit);
     event WrittenOff(bytes32 indexed invoiceKey, uint256 loss);
     event Delinquent(bytes32 indexed invoiceKey);
+    event BuyerWitnessConsumed(
+        address indexed wallet, bytes32 indexed invoiceKey, bytes32 digest, uint256 notAfter
+    );
     event AttestorChanged(address indexed previous, address indexed next);
     event FundingPaused(bool paused);
     event LimitsChanged(uint256 maxFaceAmount, uint256 maxAdvanceAmount, uint256 maxBuyerExposure);
@@ -157,6 +204,11 @@ contract WeselPool {
     error InsufficientShares();
     error TransferFailed();
     error LateWriteOff();
+    error BuyerNotAccepted();
+    error BadBuyerSignature();
+    error AcceptanceMismatch();
+    error WitnessExpired();
+    error WitnessReplayed();
 
     // ---------------------------------------------------------------------
     // Construction
@@ -239,15 +291,89 @@ contract WeselPool {
                 FUNDING_TYPEHASH,
                 receipt.invoiceKey,
                 receipt.buyerKey,
+                receipt.buyer,
                 receipt.supplier,
                 receipt.faceAmount,
                 receipt.advanceAmount,
                 receipt.dueAt,
                 receipt.nonce,
-                receipt.evidenceHash
+                receipt.evidenceHash,
+                receipt.acceptanceHash
             )
         );
         return _typedDataHash(structHash);
+    }
+
+    function buyerAcceptanceDigest(BuyerAcceptance calldata acceptance) public view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                ACCEPTANCE_TYPEHASH,
+                acceptance.invoiceKey,
+                acceptance.buyerKey,
+                acceptance.buyer,
+                acceptance.supplier,
+                acceptance.faceAmount,
+                acceptance.advanceAmount,
+                acceptance.dueAt,
+                acceptance.acceptanceHash,
+                acceptance.notAfter
+            )
+        );
+        return _typedDataHash(structHash);
+    }
+
+    /// @notice Witness digest a contract-wallet buyer signs. Binds the buyer, the
+    /// invoice key, the acceptance digest and one pool instance.
+    function buyerWitnessDigest(address wallet, bytes32 invoiceKey, bytes32 digest, uint256 notAfter)
+        public
+        view
+        returns (bytes32)
+    {
+        bytes32 structHash =
+            keccak256(abi.encode(BUYER_WITNESS_TYPEHASH, wallet, invoiceKey, digest, notAfter));
+        return _typedDataHash(structHash);
+    }
+
+    /// @notice Route A enrolment: approve one contract-wallet acceptance for
+    /// funding from this pool. `wallet` must answer `isValidSignature` for the
+    /// witness digest, which names this pool, this invoice key and the exact
+    /// acceptance digest. `fund` accepts the matching witness once.
+    function acceptInvoiceAsContract(
+        address wallet,
+        bytes32 invoiceKey,
+        bytes32 digest,
+        uint256 notAfter,
+        bytes calldata signature
+    ) external returns (bytes32 witnessHash) {
+        if (wallet == address(0)) revert ZeroAddress();
+        if (notAfter <= block.timestamp) revert WitnessExpired();
+        if (notAfter > block.timestamp + MAX_WITNESS_LIFETIME) revert WitnessExpired();
+        witnessHash = buyerWitnessDigest(wallet, invoiceKey, digest, notAfter);
+        if (buyerWitnessRecorded[witnessHash]) revert WitnessReplayed();
+        if (!_isValid1271(wallet, witnessHash, signature)) revert BadBuyerSignature();
+
+        buyerWitnessRecorded[witnessHash] = true;
+        emit BuyerWitnessConsumed(wallet, invoiceKey, digest, notAfter);
+    }
+
+    function _isValid1271(address signer, bytes32 digest, bytes calldata signature) private view returns (bool) {
+        try IERC1271(signer).isValidSignature(digest, signature) returns (bytes4 magic) {
+            return magic == 0x1626ba7e;
+        } catch {
+            return false;
+        }
+    }
+
+    function _matchesAcceptance(FundingReceipt calldata receipt, BuyerAcceptance calldata acceptance)
+        internal
+        pure
+        returns (bool)
+    {
+        return receipt.invoiceKey == acceptance.invoiceKey && receipt.buyerKey == acceptance.buyerKey
+            && receipt.buyer == acceptance.buyer && receipt.supplier == acceptance.supplier
+            && receipt.faceAmount == acceptance.faceAmount
+            && receipt.advanceAmount == acceptance.advanceAmount && receipt.dueAt == acceptance.dueAt
+            && receipt.acceptanceHash == acceptance.acceptanceHash;
     }
 
     function lossDigest(LossReceipt calldata receipt) public view returns (bytes32) {
@@ -257,10 +383,19 @@ contract WeselPool {
     }
 
     /// @notice Buy a receivable at the advance price, paying the supplier today.
-    function fund(FundingReceipt calldata receipt, bytes calldata signature) external returns (bool) {
+    /// The attestor must sign the exact invoice, and the buyer must separately
+    /// sign an acceptance of the same terms before any USDC moves.
+    function fund(
+        FundingReceipt calldata receipt,
+        BuyerAcceptance calldata acceptance,
+        bytes calldata buyerSignature,
+        bytes calldata signature
+    ) external returns (bool) {
         if (fundingPaused) revert Paused();
         if (receipt.invoiceKey == bytes32(0) || receipt.buyerKey == bytes32(0)) revert AmountOutOfBounds();
-        if (receipt.supplier == address(0)) revert ZeroAddress();
+        if (receipt.buyer == address(0) || receipt.supplier == address(0)) revert ZeroAddress();
+        if (receipt.buyer == receipt.supplier) revert AcceptanceMismatch();
+        if (receipt.acceptanceHash == bytes32(0)) revert BuyerNotAccepted();
         if (usedReceipt[receipt.invoiceKey] || positions[receipt.invoiceKey].status != Status.None) {
             revert PositionExists();
         }
@@ -270,9 +405,23 @@ contract WeselPool {
             revert AmountOutOfBounds();
         }
         if (receipt.dueAt <= block.timestamp) revert NotDueYet();
+        if (receipt.nonce == 0) revert AmountOutOfBounds();
         if (buyerExposure[receipt.buyerKey] + receipt.faceAmount > maxBuyerExposure) revert OverBuyerCap();
         if (receipt.advanceAmount > idleLiquidity()) revert InsufficientLiquidity();
-        if (!_verify(fundingDigest(receipt), signature)) revert BadSignature();
+        if (!_matchesAcceptance(receipt, acceptance)) revert AcceptanceMismatch();
+        if (!_verify(fundingDigest(receipt), signature, attestor)) revert BadSignature();
+        if (receipt.buyer == msg.sender) {
+            // Contract-wallet buyers cannot produce a 65-byte ECDSA signature of
+            // their own address. Route A: the buyer itself redeems the witness it
+            // enrolled earlier, and the pool re-checks it against this pool, this
+            // invoice key and this exact acceptance digest.
+            bytes32 witness = buyerWitnessDigest(
+                receipt.buyer, receipt.invoiceKey, buyerAcceptanceDigest(acceptance), acceptance.notAfter
+            );
+            if (!buyerWitnessRecorded[witness]) revert BuyerNotAccepted();
+        } else if (!_verify(buyerAcceptanceDigest(acceptance), buyerSignature, receipt.buyer)) {
+            revert BadBuyerSignature();
+        }
 
         usedReceipt[receipt.invoiceKey] = true;
         positions[receipt.invoiceKey] = Position({
@@ -345,7 +494,7 @@ contract WeselPool {
         if (block.timestamp < position.dueAt + gracePeriod) revert LateWriteOff();
         if (usedLoss[receipt.invoiceKey]) revert ReceiptUsed();
         if (receipt.lossAmount == 0 || receipt.lossAmount > position.advance) revert AmountOutOfBounds();
-        if (!_verify(lossDigest(receipt), signature)) revert BadSignature();
+        if (!_verify(lossDigest(receipt), signature, attestor)) revert BadSignature();
 
         usedLoss[receipt.invoiceKey] = true;
         totalBook -= receipt.lossAmount;
@@ -471,7 +620,7 @@ contract WeselPool {
         );
     }
 
-    function _verify(bytes32 digest, bytes calldata signature) private view returns (bool) {
+    function _verify(bytes32 digest, bytes calldata signature, address signer) private pure returns (bool) {
         if (signature.length != 65) return false;
         bytes32 r = bytes32(signature[0:32]);
         bytes32 s = bytes32(signature[32:64]);
@@ -483,6 +632,6 @@ contract WeselPool {
             return false;
         }
         address recovered = ecrecover(digest, v, r, s);
-        return recovered != address(0) && recovered == attestor;
+        return recovered != address(0) && recovered == signer;
     }
 }

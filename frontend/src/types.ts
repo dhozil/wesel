@@ -56,9 +56,13 @@ export interface Invoice {
   declined_reason: string
   funded_at: number
   funding_tx: string
+  buyer_accepted_at: number
+  buyer_accepted_by: string
+  acceptance_hash: string
   repaid_amount: number
   repayment_tx: string
   repayment_source: string
+  buyer_paid: boolean
   settled_at: number
   default_outcome: string
   default_reason: string
@@ -78,6 +82,7 @@ export interface Stats {
   funded: number
   repaid: number
   repaid_manual: number
+  buyer_acceptances: number
   defaulted: number
   kept_open: number
   advance_volume: number
@@ -131,6 +136,11 @@ export interface Receipt {
   nonce: number
   evidence_flags: string
   status: Status
+  buyer_wallet: string
+  buyer_accepted_at: number
+  buyer_accepted_by: string
+  acceptance_hash: string
+  accepted: boolean
 }
 
 export interface Book {

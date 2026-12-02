@@ -1,5 +1,6 @@
 import { createClient } from 'genlayer-js'
 import { localnet, studionet, testnetAsimov, testnetBradbury } from 'genlayer-js/chains'
+import { TransactionHashVariant } from 'genlayer-js/types'
 import type { Address } from 'viem'
 import type { Book, Buyer, Config, Invoice, Receipt, Stats } from './types'
 export { shortAddr } from './format'
@@ -60,6 +61,9 @@ export async function read<T>(functionName: string, args: unknown[] = []): Promi
           address: CONTRACT as Address,
           functionName,
           args: args as never[],
+          // Never display or sign against a non-final state root. A pending
+          // write can otherwise look successful while validators still disagree.
+          transactionHashVariant: TransactionHashVariant.LATEST_FINAL,
         })) as T
       } catch (err) {
         const message = String((err as Error)?.message ?? err)

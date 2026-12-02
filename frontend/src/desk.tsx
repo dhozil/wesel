@@ -154,12 +154,18 @@ function InvoiceSheet({
 }) {
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [receiptError, setReceiptError] = useState('')
+  const [fundingTx, setFundingTx] = useState(invoice.funding_tx || '')
   const { busy, note, run } = useAct(refresh)
   const buyer = buyers.find((b) => b.buyer_id === invoice.buyer_id)
   const me = account.toLowerCase()
   const isOwner = me && me === owner.toLowerCase()
   const isRelayer = me && me === relayer.toLowerCase()
+  const canRelay = isOwner || isRelayer
+  const isBuyer = !!buyer && me === buyer.wallet.toLowerCase()
+  const accepted = invoice.buyer_accepted_at > 0
   const eligible = ['APPROVED', 'FUNDED', 'LATE', 'REPAID', 'DEFAULTED'].includes(invoice.status)
+  const baseTx = (invoice.funding_tx || fundingTx).trim()
+  const hasBaseTx = /^0x[0-9a-fA-F]{64}$/.test(baseTx)
 
   useEffect(() => {
     let live = true
@@ -219,6 +225,24 @@ function InvoiceSheet({
         <dd>{invoice.declined_reason || '—'}</dd>
         <dt>funding tx</dt>
         <dd>{invoice.funding_tx ? <a className="link" style={{ borderBottom: 'none' }} href={baseExplorer(invoice.funding_tx)} target="_blank" rel="noreferrer">{shortAddr(invoice.funding_tx)} ↗</a> : '—'}</dd>
+        <dt>buyer acceptance</dt>
+        <dd>
+          {accepted
+            ? 'Accepted ' + dateFrom(invoice.buyer_accepted_at) + ' by ' + shortAddr(invoice.buyer_accepted_by)
+            : invoice.status === 'APPROVED'
+              ? 'Pending — the buyer must accept these exact terms before funding'
+              : '—'}
+        </dd>
+        <dt>repayment</dt>
+        <dd>
+          {invoice.status !== 'REPAID'
+            ? '—'
+            : invoice.repayment_source === 'MANUAL'
+              ? 'Manual closure · buyer credit neutral'
+              : invoice.buyer_paid
+                ? 'Buyer wallet paid · credit recorded'
+                : 'Third party paid · buyer credit unchanged'}
+        </dd>
       </dl>
 
       <div className="mt-24" style={{ borderTop: '1px solid var(--rule)', paddingTop: 18 }}>
@@ -241,23 +265,46 @@ function InvoiceSheet({
         )}
       </div>
 
+      {canRelay && invoice.status === 'APPROVED' && !invoice.funding_tx ? (
+        <div className="mt-16">
+          <Field
+            label="Base Sepolia pool transaction"
+            value={fundingTx}
+            onChange={setFundingTx}
+            placeholder="0x…"
+            hint="Paste the finalized pool funding transaction. The contract re-reads its Funded event; a bare transfer or a guessed hash is rejected."
+          />
+        </div>
+      ) : null}
+
       {note ? <div className={'notice ' + (note.tone === 'ok' ? 'notice--ok' : 'notice--err')}>{note.text}</div> : null}
       <StageLine stage={busy} />
 
       <div className="sheet__foot">
         <span className="mono" style={{ fontSize: 8.5, letterSpacing: '0.14em', color: 'var(--ink-3)' }}>
-          {isOwner ? 'Owner key connected' : isRelayer ? 'Relayer key connected' : 'Observer'}
+          {isOwner ? 'Owner key connected' : isRelayer ? 'Relayer key connected' : isBuyer ? 'Buyer wallet connected' : 'Observer'}
         </span>
-        <div className="row">
+        <div className="row" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {['DRAFT', 'DECLINED'].includes(invoice.status) && invoice.attempts < 4 ? (
             <button className="btn btn--sm" disabled={!!busy} onClick={() => run('Underwrite', () => send('underwrite', [invoice.invoice_id]))}>
               Underwrite <Arrow />
             </button>
           ) : null}
-          {isRelayer && invoice.status === 'APPROVED' ? (
-            <button className="btn btn--sm" disabled={!!busy} onClick={() => run('Record funding', () => send('record_funding', [invoice.invoice_id, invoice.funding_tx || '0x']))}>
-              Record funding
+          {isBuyer && invoice.status === 'APPROVED' && !accepted ? (
+            <button className="btn btn--sm" disabled={!!busy} onClick={() => run('Accept invoice', () => send('accept_invoice', [invoice.invoice_id]))}>
+              Accept invoice <Arrow />
             </button>
+          ) : null}
+          {canRelay && invoice.status === 'APPROVED' ? (
+            hasBaseTx ? (
+              <button className="btn btn--sm" disabled={!!busy} onClick={() => run('Record funding', () => send('record_funding', [invoice.invoice_id, baseTx]))}>
+                Record funding <Arrow />
+              </button>
+            ) : (
+              <button className="btn btn--sm" disabled title="A finalized Base Sepolia pool transaction is required first.">
+                Record funding <Arrow />
+              </button>
+            )
           ) : null}
           {isOwner && ['FUNDED', 'LATE'].includes(invoice.status) ? (
             <button className="btn btn--sm btn--ghost" disabled={!!busy} onClick={() => run('Adjudicate default', () => send('adjudicate_default', [invoice.invoice_id]))}>

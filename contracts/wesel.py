@@ -69,6 +69,10 @@ OUTCOME_RECOVERABLE = "RECOVERABLE"
 SOURCE_RPC = "RPC"
 SOURCE_MANUAL = "MANUAL"
 
+# EVM pool events. Topics use Ethereum Keccak-256, not NIST SHA3-256.
+FUNDED_TOPIC = "0x" + Keccak256(b"Funded(bytes32,bytes32,address,uint256,uint256,uint256)").hexdigest()
+REPAID_TOPIC = "0x" + Keccak256(b"Repaid(bytes32,address,uint256,uint256)").hexdigest()
+
 # USDC on Base is 6 decimals. Every amount in this contract is USDC base units.
 MIN_INVOICE = 50_000_000            # 50 USDC
 MAX_INVOICE = 250_000_000_000       # 250,000 USDC
@@ -143,6 +147,9 @@ class Buyer:
     governance_url: str
     chain: str
     wallet: str
+    # Optional EOA allowed to sign GenLayer intent (confirm/accept) for a
+    # contract wallet, which cannot send GenLayer transactions itself.
+    controller: str
     status: str
     verified: bool
     grade: str
@@ -208,10 +215,16 @@ class Invoice:
     # funding
     funded_at: u256
     funding_tx: str
+    # buyer acceptance of this exact invoice and schedule
+    buyer_accepted_at: u256
+    buyer_accepted_by: str
+    acceptance_hash: str
     # repayment
     repaid_amount: u256
     repayment_tx: str
     repayment_source: str
+    # True only when the Repaid event's payer is the listed buyer wallet.
+    buyer_paid: bool
     settled_at: u256
     # default
     default_outcome: str
@@ -236,6 +249,8 @@ class Wesel(gl.Contract):
     invoices: TreeMap[str, Invoice]
     invoice_ids: DynArray[str]
     fingerprints: TreeMap[str, str]
+    # Every funding/repayment tx hash is bound to exactly one invoice and role.
+    used_tx_hashes: TreeMap[str, str]
     config: TreeMap[str, u256]
     stats: TreeMap[str, u256]
 
@@ -288,6 +303,16 @@ class Wesel(gl.Contract):
             raise gl.vm.UserError(ERROR_EXPECTED + " unknown buyer")
         return self.buyers[key]
 
+    def _is_buyer_actor(self, buyer: Buyer, caller: str) -> bool:
+        """A buyer wallet may act for itself. A contract wallet cannot send
+        GenLayer transactions, so it may nominate one EOA controller. The EVM
+        pool still requires the wallet's own EIP-1271 witness before funding."""
+        if not buyer.wallet:
+            return False
+        if caller == buyer.wallet:
+            return True
+        return bool(buyer.controller) and caller == buyer.controller
+
     def _get_invoice(self, invoice_id: str) -> Invoice:
         key = invoice_id.strip().lower()
         if key not in self.invoices:
@@ -333,6 +358,7 @@ class Wesel(gl.Contract):
             "governance_url": buyer.governance_url,
             "chain": buyer.chain,
             "wallet": buyer.wallet,
+            "controller": buyer.controller,
             "status": buyer.status,
             "verified": bool(buyer.verified),
             "grade": buyer.grade,
@@ -387,12 +413,16 @@ class Wesel(gl.Contract):
             "repaid_amount": int(inv.repaid_amount),
             "repayment_tx": inv.repayment_tx,
             "repayment_source": inv.repayment_source,
+            "buyer_paid": bool(inv.buyer_paid),
             "settled_at": int(inv.settled_at),
             "default_outcome": inv.default_outcome,
             "default_reason": inv.default_reason,
             "last_default_check_at": int(inv.last_default_check_at),
             "written_off_at": int(inv.written_off_at),
             "write_off_amount": int(inv.write_off_amount),
+            "buyer_accepted_at": int(inv.buyer_accepted_at),
+            "buyer_accepted_by": inv.buyer_accepted_by,
+            "acceptance_hash": inv.acceptance_hash,
         }
 
     # ------------------------------------------------------------------
@@ -429,6 +459,7 @@ class Wesel(gl.Contract):
             governance_url=governance,
             chain=chain_name,
             wallet=wallet_hex,
+            controller="",
             status=BUYER_PENDING,
             verified=False,
             grade=GRADE_C,
@@ -455,7 +486,7 @@ class Wesel(gl.Contract):
         self._require_open()
         buyer = self._get_buyer(buyer_id)
         caller = gl.message.sender_address.as_hex.lower()
-        if buyer.wallet and caller != buyer.wallet:
+        if not self._is_buyer_actor(buyer, caller):
             raise gl.vm.UserError(ERROR_EXPECTED + " only the listed buyer wallet can confirm")
         if buyer.status == BUYER_SUSPENDED:
             raise gl.vm.UserError(ERROR_EXPECTED + " buyer is suspended")
@@ -475,6 +506,18 @@ class Wesel(gl.Contract):
         buyer.confirmed_at = u256(_now())
         buyer.note = _clip(note.strip(), 200)
         self._bump("buyers_verified")
+
+    @gl.public.write
+    def set_buyer_controller(self, buyer_id: str, controller: str) -> None:
+        """Authorise one EOA to sign buyer intent for a contract wallet.
+
+        The owner sets this. It cannot move funds by itself: the Base pool needs
+        the wallet's own EIP-1271 witness for the exact invoice before paying."""
+        self._require_open()
+        self._require_owner()
+        buyer = self._get_buyer(buyer_id)
+        buyer.controller = _valid_address(controller, "buyer controller")
+        self._bump("buyer_controllers")
 
     @gl.public.write
     def update_buyer_evidence(self, buyer_id: str, treasury_url: str, governance_url: str) -> None:
@@ -579,9 +622,13 @@ class Wesel(gl.Contract):
             declined_reason="",
             funded_at=u256(0),
             funding_tx="",
+            buyer_accepted_at=u256(0),
+            buyer_accepted_by="",
+            acceptance_hash="",
             repaid_amount=u256(0),
             repayment_tx="",
             repayment_source="",
+            buyer_paid=False,
             settled_at=u256(0),
             default_outcome="",
             default_reason="",
@@ -617,6 +664,35 @@ class Wesel(gl.Contract):
         inv.resubmissions = u256(int(inv.resubmissions) + 1)
         inv.status = INV_DRAFT
         inv.declined_reason = ""
+        # Terms may change on resubmission, so the old acceptance no longer binds.
+        inv.due_at = u256(0)
+        inv.buyer_accepted_at = u256(0)
+        inv.buyer_accepted_by = ""
+        inv.acceptance_hash = ""
+
+    @gl.public.write
+    def accept_invoice(self, invoice_id: str) -> None:
+        """The buyer wallet accepts this exact invoice, price and due date."""
+        self._require_open()
+        inv = self._get_invoice(invoice_id)
+        buyer = self._get_buyer(inv.buyer_id)
+        caller = gl.message.sender_address.as_hex.lower()
+        if not self._is_buyer_actor(buyer, caller):
+            raise gl.vm.UserError(ERROR_EXPECTED + " only the listed buyer wallet can accept")
+        if buyer.status != BUYER_ACTIVE:
+            raise gl.vm.UserError(ERROR_EXPECTED + " buyer is not active")
+        if inv.status != INV_APPROVED:
+            raise gl.vm.UserError(ERROR_EXPECTED + " invoice is not approved for acceptance")
+        if int(inv.due_at) <= _now():
+            raise gl.vm.UserError(ERROR_EXPECTED + " invoice is past due")
+        if int(inv.buyer_accepted_at) > 0:
+            raise gl.vm.UserError(ERROR_EXPECTED + " invoice already accepted")
+        inv.buyer_accepted_at = u256(_now())
+        # Attributed to the buyer wallet; a controller may sign the intent, but
+        # the pool only releases funds against the wallet's own EIP-1271 witness.
+        inv.buyer_accepted_by = buyer.wallet
+        inv.acceptance_hash = _acceptance_hash(inv, buyer)
+        self._bump("buyer_acceptances")
 
     # ------------------------------------------------------------------
     # Underwriting (non-deterministic)
@@ -756,6 +832,8 @@ class Wesel(gl.Contract):
         inv.advance_amount = u256(advance)
         inv.declined_reason = ""
         inv.status = INV_APPROVED
+        # A stable schedule exists before the buyer accepts and before any funding.
+        inv.due_at = u256(int(inv.underwritten_at) + int(inv.tenor_days) * SECONDS_PER_DAY)
         self._bump("approved")
 
     # ------------------------------------------------------------------
@@ -763,8 +841,8 @@ class Wesel(gl.Contract):
     # ------------------------------------------------------------------
     @gl.public.write
     def record_funding(self, invoice_id: str, funding_tx: str) -> None:
-        """Mirror the pool's advance into credit state. The advance amount is
-        recomputed here, so a relayer cannot inflate it."""
+        """Mirror a real pool advance into credit state. The Base receipt must
+        contain the pool's Funded event for this exact invoice and terms."""
         self._require_open()
         self._require_relayer()
         inv = self._get_invoice(invoice_id)
@@ -780,47 +858,62 @@ class Wesel(gl.Contract):
         if not self.base_rpc or not self.pool_address:
             raise gl.vm.UserError(ERROR_EXPECTED + " funding RPC is not configured")
 
-        # Do not take the relayer's word: the pool must really have paid the
-        # supplier the advance in this transaction.
-        tx = funding_tx.strip()
-        if not tx.startswith("0x") or len(tx) != 66:
-            raise gl.vm.UserError(ERROR_EXPECTED + " invalid transaction hash")
+        # Buyer acceptance is a prerequisite, not a UI convention.
+        if int(inv.buyer_accepted_at) <= 0:
+            raise gl.vm.UserError(ERROR_EXPECTED + " buyer has not accepted the invoice")
+        if not inv.buyer_accepted_by or inv.buyer_accepted_by.lower() != buyer.wallet:
+            raise gl.vm.UserError(ERROR_EXPECTED + " acceptance was not signed by the buyer wallet")
+        if inv.acceptance_hash != _acceptance_hash(inv, buyer):
+            raise gl.vm.UserError(ERROR_EXPECTED + " acceptance does not match invoice terms")
+        if int(inv.due_at) <= _now():
+            raise gl.vm.UserError(ERROR_EXPECTED + " invoice is past due")
+
+        tx = _tx_hash(funding_tx)
+        if tx in self.used_tx_hashes:
+            raise gl.vm.UserError(ERROR_EXPECTED + " transaction already used by another receipt")
+
         rpc = self.base_rpc
         pool = self.pool_address.lower()
         usdc = self.usdc_address.lower()
+        invoice_key = _evm_key(inv.invoice_id)
+        buyer_key = _evm_key(inv.buyer_id)
         supplier_wallet = inv.supplier.lower()
+        face = int(inv.amount)
         advance = int(inv.advance_amount)
+        due_at = int(inv.due_at)
 
         def check_funding():
-            return _receipt_funding(rpc, tx, usdc, pool, supplier_wallet)
+            return _receipt_funding(
+                rpc, tx, usdc, pool, invoice_key, buyer_key, supplier_wallet, face, advance, due_at
+            )
 
         receipt = gl.eq_principle.strict_eq(check_funding)
         if not receipt["success"]:
             raise gl.vm.UserError(ERROR_EXPECTED + " funding transaction failed")
+        if not receipt["matched"]:
+            raise gl.vm.UserError(ERROR_EXPECTED + " funding event does not match this invoice")
         if int(receipt["paid"]) < advance:
             raise gl.vm.UserError(ERROR_EXPECTED + " funding transfer is below the advance")
 
-        now = _now()
+        self.used_tx_hashes[tx] = "funding:" + inv.invoice_id
         inv.status = INV_FUNDED
-        inv.funded_at = u256(now)
-        inv.due_at = u256(now + int(inv.tenor_days) * SECONDS_PER_DAY)
-        inv.funding_tx = _clip(tx, 90)
+        inv.funded_at = u256(_now())
+        inv.funding_tx = tx
 
         buyer.invoices = u256(int(buyer.invoices) + 1)
-        buyer.outstanding = u256(int(buyer.outstanding) + int(inv.amount))
-        buyer.lifetime_advanced = u256(int(buyer.lifetime_advanced) + int(inv.advance_amount))
+        buyer.outstanding = u256(int(buyer.outstanding) + face)
+        buyer.lifetime_advanced = u256(int(buyer.lifetime_advanced) + advance)
 
         supplier = self._get_supplier(inv.supplier)
         supplier.funded = u256(int(supplier.funded) + 1)
-        supplier.open_face = u256(int(supplier.open_face) + int(inv.amount))
-        supplier.volume = u256(int(supplier.volume) + int(inv.amount))
+        supplier.open_face = u256(int(supplier.open_face) + face)
+        supplier.volume = u256(int(supplier.volume) + face)
         self._bump("funded")
-        self._bump("advance_volume", int(inv.advance_amount))
+        self._bump("advance_volume", advance)
 
     @gl.public.write
     def record_repayment(self, invoice_id: str, tx_hash: str) -> None:
-        """Verify the buyer's USDC transfer on Base via JSON-RPC, then close the
-        receivable. The receipt is immutable, so strict equality is safe."""
+        """Verify a Repaid event from the pool for this invoice, then close it."""
         self._require_open()
         inv = self._get_invoice(invoice_id)
         if inv.status not in (INV_FUNDED, INV_LATE):
@@ -831,32 +924,48 @@ class Wesel(gl.Contract):
         rpc = self.base_rpc
         pool = self.pool_address.lower()
         usdc = self.usdc_address.lower()
-        tx = tx_hash.strip()
-        if not tx.startswith("0x") or len(tx) != 66:
-            raise gl.vm.UserError(ERROR_EXPECTED + " invalid transaction hash")
+        tx = _tx_hash(tx_hash)
+        if tx in self.used_tx_hashes:
+            raise gl.vm.UserError(ERROR_EXPECTED + " transaction already used by another receipt")
+        invoice_key = _evm_key(inv.invoice_id)
         face = int(inv.amount)
 
         def check():
-            return _receipt_payment(rpc, tx, usdc, pool)
+            return _receipt_payment(rpc, tx, usdc, pool, invoice_key, face)
 
         payment = gl.eq_principle.strict_eq(check)
-        if int(payment["pool_received"]) < face:
-            raise gl.vm.UserError(ERROR_EXPECTED + " repayment is below the face value")
         if not payment["success"]:
             raise gl.vm.UserError(ERROR_EXPECTED + " repayment transaction failed")
+        if not payment["matched"]:
+            raise gl.vm.UserError(ERROR_EXPECTED + " repayment event does not match this invoice")
+        if int(payment["amount"]) < face:
+            raise gl.vm.UserError(ERROR_EXPECTED + " repayment event is below the face value")
+        if int(payment["pool_received"]) < face:
+            raise gl.vm.UserError(ERROR_EXPECTED + " repayment is below the face value")
 
-        _settle_repayment(self, inv, tx, SOURCE_RPC)
+        self.used_tx_hashes[tx] = "repayment:" + inv.invoice_id
+        # A third party may settle the debt, but only the listed buyer wallet
+        # earns repayment reputation. Otherwise a supplier could buy its own
+        # buyer a clean credit record with one transfer.
+        buyer = self._get_buyer(inv.buyer_id)
+        credit = str(payment["payer"]).lower() == buyer.wallet.lower()
+        _settle_repayment(self, inv, tx, SOURCE_RPC, credit)
         self._bump("repaid")
 
     @gl.public.write
     def record_repayment_manual(self, invoice_id: str, tx_hash: str, note: str) -> None:
-        """Owner escape hatch when the RPC is unavailable. Every use is stamped
-        MANUAL on the invoice so the audit trail is explicit."""
+        """Owner escape hatch when the RPC is unavailable. It is unique, hashed,
+        and does not improve the buyer's on-chain repayment reputation."""
+        self._require_open()
         self._require_owner()
         inv = self._get_invoice(invoice_id)
         if inv.status not in (INV_FUNDED, INV_LATE):
             raise gl.vm.UserError(ERROR_EXPECTED + " invoice is not open")
-        _settle_repayment(self, inv, tx_hash.strip(), SOURCE_MANUAL)
+        tx = _tx_hash(tx_hash)
+        if tx in self.used_tx_hashes:
+            raise gl.vm.UserError(ERROR_EXPECTED + " transaction already used by another receipt")
+        self.used_tx_hashes[tx] = "repayment:" + inv.invoice_id
+        _settle_repayment(self, inv, tx, SOURCE_MANUAL, False, False)
         inv.rationale = _clip(note.strip(), MAX_RATIONALE_CHARS)
         self._bump("repaid_manual")
 
@@ -1058,6 +1167,7 @@ class Wesel(gl.Contract):
         return {
             "buyers_registered": self._stat("buyers_registered"),
             "buyers_confirmed": self._stat("buyers_confirmed"),
+            "buyer_acceptances": self._stat("buyer_acceptances"),
             "invoices_created": self._stat("invoices_created"),
             "underwriting_attempts": self._stat("underwriting_attempts"),
             "underwritten": self._stat("underwritten"),
@@ -1077,6 +1187,7 @@ class Wesel(gl.Contract):
         """Canonical payload the EVM pool signs/verifies. Kept deterministic and
         free of prose so the receipt hash is stable."""
         inv = self._get_invoice(invoice_id)
+        buyer = self._get_buyer(inv.buyer_id)
         kind = ""
         loss = 0
         if inv.status in (INV_APPROVED, INV_FUNDED, INV_REPAID):
@@ -1092,6 +1203,11 @@ class Wesel(gl.Contract):
             "invoice_id": inv.invoice_id,
             "supplier": inv.supplier,
             "buyer_id": inv.buyer_id,
+            "buyer_wallet": buyer.wallet,
+            "buyer_accepted_at": int(inv.buyer_accepted_at),
+            "buyer_accepted_by": inv.buyer_accepted_by,
+            "acceptance_hash": inv.acceptance_hash,
+            "accepted": int(inv.buyer_accepted_at) > 0,
             "face_amount": int(inv.amount),
             "advance_amount": int(inv.advance_amount),
             "discount_bps": int(inv.discount_bps),
@@ -1230,6 +1346,37 @@ def _valid_url(raw: str, label: str, required: bool) -> str:
     return value
 
 
+def _evm_key(value: str) -> str:
+    return "0x" + Keccak256(value.encode("utf-8")).hexdigest()
+
+
+def _tx_hash(raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if not re.fullmatch(r"0x[0-9a-f]{64}", value):
+        raise gl.vm.UserError(ERROR_EXPECTED + " invalid transaction hash")
+    return value
+
+
+def _acceptance_hash(inv, buyer) -> str:
+    """Canonical hash of the exact receivable terms the buyer accepted."""
+    payload = "|".join(
+        (
+            "wesel.accept.v1",
+            inv.invoice_id,
+            inv.buyer_id,
+            inv.supplier,
+            buyer.wallet,
+            str(int(inv.amount)),
+            str(int(inv.tenor_days)),
+            str(int(inv.due_at)),
+            inv.description,
+            inv.po_url,
+            inv.delivery_url,
+        )
+    )
+    return "0x" + Keccak256(payload.encode("utf-8")).hexdigest()
+
+
 def _fingerprint(buyer_id: str, amount: int, tenor: int, description: str) -> str:
     canonical = re.sub(r"\s+", " ", description.lower()).strip()
     payload = buyer_id + "|" + str(amount) + "|" + str(tenor) + "|" + canonical
@@ -1301,23 +1448,31 @@ def _decline(inv, reason: str) -> None:
     inv.advance_amount = u256(0)
 
 
-def _settle_repayment(contract, inv, tx_hash: str, source: str) -> None:
+def _settle_repayment(
+    contract, inv, tx_hash: str, source: str, credit: bool = True, supplier_credit: bool = True
+) -> None:
     buyer = contract._get_buyer(inv.buyer_id)
     principal = int(inv.amount)
     inv.status = INV_REPAID
     inv.repaid_amount = u256(principal)
-    inv.repayment_tx = _clip(tx_hash, 90)
+    inv.repayment_tx = tx_hash
     inv.repayment_source = source
+    inv.buyer_paid = bool(credit)
     inv.settled_at = u256(_now())
-    buyer.repaid = u256(int(buyer.repaid) + 1)
     buyer.outstanding = _sub(int(buyer.outstanding), principal)
+    supplier = contract._get_supplier(inv.supplier)
+    supplier.open_face = _sub(int(supplier.open_face), principal)
+    # A real settlement paid the supplier whichever wallet settled the debt;
+    # the manual escape hatch is not evidence of payment and earns no credit.
+    if supplier_credit:
+        supplier.repaid = u256(int(supplier.repaid) + 1)
+    if not credit:
+        return
+    buyer.repaid = u256(int(buyer.repaid) + 1)
     buyer.lifetime_repaid = u256(int(buyer.lifetime_repaid) + principal)
     buyer.grade_source = "REPAYMENT"
     if int(buyer.repaid) >= 3 and buyer.grade in ("B", "C"):
         buyer.grade = "A" if buyer.grade == "B" else "B"
-    supplier = contract._get_supplier(inv.supplier)
-    supplier.repaid = u256(int(supplier.repaid) + 1)
-    supplier.open_face = _sub(int(supplier.open_face), principal)
 
 
 # ---------------------------------------------------------------------------
@@ -1635,54 +1790,108 @@ def _read_receipt(rpc: str, tx_hash: str) -> dict:
     }
 
 
-def _receipt_payment(rpc: str, tx_hash: str, usdc: str, pool: str) -> dict:
-    """Read the Base receipt and sum USDC transfers into the pool. A finalized
-    receipt never changes, so strict equality is the right principle here."""
+def _topic_data(log) -> str:
+    return str(log.get("data", "")).lower().replace("0x", "")
+
+
+def _topic_word(data_hex: str, index: int):
+    start = index * 64
+    if len(data_hex) < start + 64:
+        return None
+    try:
+        return int(data_hex[start : start + 64], 16)
+    except Exception:
+        return None
+
+
+def _topic_address(topic) -> str:
+    return "0x" + str(topic).lower()[-40:]
+
+
+def _receipt_payment(rpc: str, tx_hash: str, usdc: str, pool: str, invoice_key: str, face: int) -> dict:
+    """Bind a repayment to one pool Repaid event for this invoice. A bare USDC
+    transfer is not a repayment because it does not identify the receivable."""
     receipt = _read_receipt(rpc, tx_hash)
     success = receipt["success"]
     received = 0
+    matched = 0
+    event_amount = 0
+    payer = ""
     for log in receipt["logs"]:
         topics = log.get("topics", [])
-        if len(topics) < 3:
+        address = str(log.get("address", "")).lower()
+        if address == usdc and len(topics) >= 3 and str(topics[0]).lower() == TRANSFER_TOPIC:
+            if _topic_address(topics[2]) == pool:
+                amount = _topic_word(_topic_data(log), 0)
+                if amount is not None:
+                    received += amount
             continue
-        if str(log.get("address", "")).lower() != usdc:
+        if address != pool or len(topics) < 3:
             continue
-        if str(topics[0]).lower() != TRANSFER_TOPIC:
+        if str(topics[0]).lower() != REPAID_TOPIC or str(topics[1]).lower() != invoice_key:
             continue
-        to_addr = "0x" + str(topics[2])[-40:]
-        if to_addr.lower() != pool:
+        amount = _topic_word(_topic_data(log), 0)
+        if amount is None:
             continue
-        data_hex = str(log.get("data", "")).replace("0x", "")
-        if len(data_hex) < 64:
-            continue
-        try:
-            received += int(data_hex[:64], 16)
-        except Exception:
-            continue
-    return {"success": success, "pool_received": received}
+        matched += 1
+        event_amount += amount
+        payer = _topic_address(topics[2]) if len(topics) >= 3 else ""
+    return {
+        "success": success,
+        "matched": matched == 1,
+        "amount": event_amount,
+        "pool_received": received,
+        "payer": payer,
+        "face": face,
+    }
 
 
-def _receipt_funding(rpc: str, tx_hash: str, usdc: str, pool: str, supplier: str) -> dict:
-    """Sum the USDC the pool actually advanced to the supplier in this tx."""
+def _receipt_funding(
+    rpc: str,
+    tx_hash: str,
+    usdc: str,
+    pool: str,
+    invoice_key: str,
+    buyer_key: str,
+    supplier: str,
+    face: int,
+    advance: int,
+    due_at: int,
+) -> dict:
+    """Require exactly one Funded log from the pool for this invoice, buyer,
+    supplier and schedule, plus the matching USDC advance to the supplier."""
     receipt = _read_receipt(rpc, tx_hash)
     paid = 0
+    matched = 0
     for log in receipt["logs"]:
         topics = log.get("topics", [])
-        if len(topics) < 3:
+        address = str(log.get("address", "")).lower()
+        if address == usdc and len(topics) >= 3 and str(topics[0]).lower() == TRANSFER_TOPIC:
+            if _topic_address(topics[1]) == pool and _topic_address(topics[2]) == supplier:
+                amount = _topic_word(_topic_data(log), 0)
+                if amount is not None:
+                    paid += amount
             continue
-        if str(log.get("address", "")).lower() != usdc:
+        if address != pool or len(topics) != 4:
             continue
-        if str(topics[0]).lower() != TRANSFER_TOPIC:
+        if str(topics[0]).lower() != FUNDED_TOPIC:
             continue
-        from_addr = "0x" + str(topics[1])[-40:]
-        to_addr = "0x" + str(topics[2])[-40:]
-        if from_addr.lower() != pool or to_addr.lower() != supplier:
+        if str(topics[1]).lower() != invoice_key or str(topics[2]).lower() != buyer_key:
             continue
-        data_hex = str(log.get("data", "")).replace("0x", "")
-        if len(data_hex) < 64:
+        if _topic_address(topics[3]) != supplier:
             continue
-        try:
-            paid += int(data_hex[:64], 16)
-        except Exception:
+        data = _topic_data(log)
+        event_face = _topic_word(data, 0)
+        event_advance = _topic_word(data, 1)
+        event_due = _topic_word(data, 2)
+        if event_face != face or event_advance != advance or event_due != due_at:
             continue
-    return {"success": receipt["success"], "paid": paid}
+        matched += 1
+    return {
+        "success": receipt["success"],
+        "matched": matched == 1,
+        "paid": paid,
+        "face": face,
+        "advance": advance,
+        "due_at": due_at,
+    }

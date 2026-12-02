@@ -29,10 +29,13 @@ const receipt = await client.waitForTransactionReceipt({
   hash,
   retries: 80,
   interval: 5000,
-  waitUntil: 'decided',
+  waitUntil: 'finalized',
   fullTransaction: true,
 })
 const address = receipt?.data?.contract_address ?? receipt?.txDataDecoded?.contractAddress
 console.log('status', receipt?.statusName ?? receipt?.status)
+console.log('execution', receipt?.txExecutionResultName ?? receipt?.txExecutionResult)
 console.log('contract_address', address)
 if (!address) console.log(JSON.stringify(receipt, (_k, v) => (typeof v === 'bigint' ? v.toString() : v), 2).slice(0, 4000))
+if (String(receipt?.statusName ?? receipt?.status) !== 'FINALIZED') throw new Error('deployment did not finalize')
+if (!address) throw new Error('deployment returned no contract address')

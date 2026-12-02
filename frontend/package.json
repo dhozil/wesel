@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:live:adversarial": "node scripts/live-adversarial.mjs"
+    "test:live:adversarial": "node scripts/live-adversarial.mjs",
+    "test:live:gate": "node scripts/live-gate.mjs",
+    "test:live:route-a": "node scripts/live-contract-buyer.mjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
